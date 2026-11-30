@@ -78,7 +78,7 @@ object Translate {
         tab.translateBusy = true
         tab.translateError = null
         val options = SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()
-        ask({ session.sessionTranslation.translate(from, to, options) }, fail = { e ->
+        ask({ (session.sessionTranslation ?: error("no translation on this page")).translate(from, to, options) }, fail = { e ->
             tab.translateBusy = false
             tab.translateError = why(e)
         })
@@ -88,7 +88,7 @@ object Translate {
     fun restore(tab: BTab) {
         tab.translateBusy = false
         val session = tab.session ?: return
-        ask({ session.sessionTranslation.restoreOriginalPage() }, fail = { tab.translateError = "Could not bring the original text back. Reload the page." })
+        ask({ (session.sessionTranslation ?: error("no translation on this page")).restoreOriginalPage() }, fail = { tab.translateError = "Could not bring the original text back. Reload the page." })
     }
 
     /** Bytes the engine still has to download for this pair. 0 means nothing, or that it could not tell; null means it failed. */

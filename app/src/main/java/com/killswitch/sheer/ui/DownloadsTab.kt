@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -43,12 +44,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.DownloadLog
+import com.killswitch.sheer.Transfer
+import com.killswitch.sheer.Transfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
-private fun sizeLabel(b: Long): String = when {
+internal fun sizeLabel(b: Long): String = when {
     b < 1024L -> "$b B"
     b < 1024L * 1024 -> String.format(Locale.US, "%.0f kB", b / 1024.0)
     b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2f MB", b / 1048576.0)
@@ -98,7 +101,57 @@ private fun options(ctx: Context, d: DownloadLog.Item, browser: Browser) {
     )
 }
 
-/** What was downloaded, newest first, by day. The files are in the phone's Downloads folder; a proper download manager comes later. */
+private fun etaLabel(secs: Long): String = when {
+    secs < 60 -> "$secs s left"
+    secs < 3600 -> "${secs / 60} min left"
+    else -> "${secs / 3600} h left"
+}
+
+/** A download in progress: name, a bar that fills as bytes arrive, how much and how fast, and a cross to stop it. */
+@Composable
+private fun TransferRow(t: Transfer, modifier: Modifier) {
+    val failed = t.state == 1
+    val finished = t.state == 2
+    val fraction = when {
+        finished -> 1f
+        t.total > 0 && t.done <= t.total -> t.done.toFloat() / t.total
+        else -> -1f
+    }
+    val status = when {
+        failed -> "Failed. Tap the cross to remove it."
+        finished -> "Done"
+        else -> {
+            val parts = ArrayList<String>()
+            parts.add(if (t.total > 0) "${sizeLabel(t.done)} of ${sizeLabel(t.total)}" else sizeLabel(t.done))
+            if (t.speed > 0) parts.add(sizeLabel(t.speed) + "/s")
+            if (t.total > 0 && t.speed > 0 && t.done <= t.total) parts.add(etaLabel((t.total - t.done) / t.speed))
+            parts.joinToString("  \u2022  ")
+        }
+    }
+    Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (failed) Ic.Alert else if (finished) Ic.Check else Ic.Download, if (failed) Aura.Rose else Aura.AccentText, Modifier.size(26.dp))
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(t.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!failed) {
+                    Spacer(Modifier.height(8.dp))
+                    ProgressLine(fraction)
+                    Spacer(Modifier.height(6.dp))
+                }
+                BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (!finished) {
+            Box(
+                Modifier.semantics { contentDescription = if (failed) "Remove" else "Cancel download" }
+                    .pressable { if (failed) Transfers.dismiss(t) else Transfers.cancel(t) }.padding(14.dp),
+            ) { Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp)) }
+        }
+    }
+}
+
+/** What was downloaded, newest first, by day. The files are in the phone's Downloads folder; running ones sit on top with a progress bar. */
 @Composable
 fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOpen: () -> Unit) {
     val ctx = LocalContext.current
@@ -140,8 +193,13 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
             }
         }
         val list = rows
+        val live = Transfers.list
+        if (query.isBlank() && kind == 0) {
+            items(live, key = { "live-${it.id}" }) { t -> TransferRow(t, Modifier.animateItem()) }
+        }
         when {
             list == null -> item { Spacer(Modifier.height(40.dp)) }
+            list.isEmpty() && query.isBlank() && kind == 0 && live.isNotEmpty() -> {}
             list.isEmpty() && query.isBlank() && kind == 0 -> item {
                 EmptyState(Ic.Download, "Nothing downloaded yet", "Files you download are saved in your phone's Downloads folder and listed here.", "Open a page", onOpen)
             }
@@ -155,7 +213,7 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
                         item(key = "day-$head") { BasicText(head, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp), style = ts(15f, Aura.Muted, FontWeight.ExtraBold)) }
                     }
                     item(key = d.id) {
-                        Row(Modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.animateItem().fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
                             Row(
                                 Modifier.weight(1f).pressable { openFile(ctx, d, browser) }.padding(vertical = 14.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,

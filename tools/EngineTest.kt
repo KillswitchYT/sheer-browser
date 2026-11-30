@@ -1,3 +1,4 @@
+import com.killswitch.sheer.LinkClean
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.Patch
 import com.killswitch.sheer.UrlInput
@@ -123,6 +124,16 @@ fun main() {
     section("links from other apps")
     check("web links are allowed in", UrlInput.isWeb("https://example.com") && UrlInput.isWeb("http://example.com/a"))
     check("anything else is refused", !UrlInput.isWeb("javascript:alert(1)") && !UrlInput.isWeb("file:///sdcard/x") && !UrlInput.isWeb("intent://x") && !UrlInput.isWeb(null) && !UrlInput.isWeb(""))
+
+    section("clean link")
+    check("utm and click ids go, the rest stays", LinkClean.clean("https://example.com/a?utm_source=x&id=5&fbclid=abc#top").let { it.url == "https://example.com/a?id=5#top" && it.removed == 2 })
+    check("a link with no query is untouched", LinkClean.clean("https://example.com/a").let { it.url == "https://example.com/a" && it.removed == 0 })
+    check("nothing left means no question mark", LinkClean.clean("https://example.com/a?utm_medium=x&gclid=1").let { it.url == "https://example.com/a" && it.removed == 2 })
+    check("a normal parameter called ref stays", LinkClean.clean("https://github.com/o/r/blob/x?ref=main").let { it.url == "https://github.com/o/r/blob/x?ref=main" && it.removed == 0 })
+    check("names are matched in any case", LinkClean.clean("https://example.com/?UTM_Source=a&q=1").let { it.url == "https://example.com/?q=1" && it.removed == 1 })
+    check("si goes on youtube but not elsewhere", LinkClean.clean("https://youtu.be/abc?si=xyz&t=30").url == "https://youtu.be/abc?t=30" && LinkClean.clean("https://example.com/?si=3").removed == 0)
+    check("a parameter with no value is still caught", LinkClean.clean("https://example.com/?utm_source&a=b").url == "https://example.com/?a=b")
+    check("an untouched link keeps its odd empty parts", LinkClean.clean("https://example.com/?a=1&&b=2").url == "https://example.com/?a=1&&b=2")
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)

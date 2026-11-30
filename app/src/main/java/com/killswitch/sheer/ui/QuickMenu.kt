@@ -4,13 +4,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,10 +33,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -53,24 +60,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.Extensions
+import com.killswitch.sheer.LinkClean
+import com.killswitch.sheer.Translate
 import com.killswitch.sheer.glass.LiquidPanel
 import com.kyant.backdrop.Backdrop
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 
 /**
  * The quick menu: hold the address bar and it rises from the bottom, in glass, with a little bounce. The same things as Firefox's menu:
- * back, forward, share, refresh; bookmark, find, computer version of the site; the extensions (each one opens its own panel); and
- * shortcuts to history, bookmarks, downloads and settings. [openTab] switches the app to one of its screens.
+ * back, forward, share, refresh; bookmark, find, computer version of the site; the extensions (each one opens its own panel); then
+ * history and bookmarks, page translation, and a copy of the link with the tracking junk taken off. Downloads and Settings are in the
+ * bottom bar already.
  */
 @Composable
-fun QuickMenu(browser: Browser, backdrop: Backdrop, openTab: (Int) -> Unit) {
+fun QuickMenu(browser: Browser, backdrop: Backdrop) {
     val enter = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var extOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
+    var translateOpen by remember { mutableStateOf(false) }
+    var cleaned by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = .78f, stiffness = Spring.StiffnessMediumLow)) }
 
     /** Slides the menu away, then does [after]. Doing it in this order keeps [after] from being cut off when the menu leaves the screen. */
@@ -167,13 +180,36 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop, openTab: (Int) -> Unit) {
                 }
 
                 Spacer(Modifier.size(10.dp))
+                val translation = tab?.translation
+                val offered = translation != null && translation.from != null && translation.supported && translation.from != translation.to && !translation.requested
+                val translated = translation?.visible == true
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Tile(Ic.Clock, "History") { close { UiPrefs.library = 0 } }
                     Tile(Ic.Star, "Bookmarks") { close { UiPrefs.library = 1 } }
-                    Tile(Ic.Download, "Downloads") { close { openTab(2) } }
+                    Tile(Ic.Translate, if (translated) "Translated" else "Translate", enabled = hasPage, hint = offered, lit = translated) {
+                        translateOpen = !translateOpen
+                        if (translateOpen) Translate.checkEngine()
+                    }
+                }
+                AnimatedVisibility(translateOpen, enter = expandVertically(tween(240)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
+                    TranslatePanel(tab)
                 }
                 Spacer(Modifier.size(6.dp))
-                MenuRow(Ic.Setup, "Settings", true) { close { openTab(3) } }
+                MenuRow(
+                    Ic.Link, "Clean link", hasPage, sub = "Copy the address without tracking junk",
+                    trailing = {
+                        AnimatedVisibility(cleaned != null, enter = scaleIn(spring(dampingRatio = .5f, stiffness = Spring.StiffnessMedium), initialScale = .5f) + fadeIn(tween(120))) {
+                            Pill(if (cleaned == 0) "Already clean" else "${cleaned ?: 0} removed")
+                        }
+                    },
+                ) {
+                    tab?.url?.let { u ->
+                        val result = LinkClean.clean(u)
+                        browser.copy(result.url, "Clean link")
+                        cleaned = result.removed
+                        scope.launch { delay(1000); close() }
+                    }
+                }
             }
         }
     }
@@ -209,7 +245,7 @@ private fun MenuRow(
         Spacer(Modifier.size(16.dp))
         Column(Modifier.weight(1f)) {
             BasicText(text, style = ts(17f, Aura.Text, FontWeight.Bold), maxLines = 1)
-            if (sub != null) BasicText(sub, style = ts(14f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) BasicText(sub, style = tsg(14f, Aura.Text.copy(alpha = .85f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
@@ -222,15 +258,25 @@ private fun Pill(text: String) {
     }
 }
 
+/** [hint] makes a small dot beat on the icon (there is something to do here), [lit] paints the tile in the accent colour (it is on). */
 @Composable
-private fun RowScope.Tile(icon: Ic, label: String, onClick: () -> Unit) {
+private fun RowScope.Tile(icon: Ic, label: String, enabled: Boolean = true, hint: Boolean = false, lit: Boolean = false, onClick: () -> Unit) {
     Column(
-        Modifier.weight(1f).background(Aura.overlay(.08f), RoundedCornerShape(22.dp)).pressable(onClick).padding(vertical = 16.dp),
+        Modifier.weight(1f).graphicsLayer { alpha = if (enabled) 1f else .4f }.background(Aura.overlay(.08f), RoundedCornerShape(22.dp))
+            .then(if (enabled) Modifier.pressable(onClick) else Modifier).padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, Aura.Text, Modifier.size(24.dp))
+        Box {
+            Icon(icon, if (lit) Aura.AccentText else Aura.Text, Modifier.size(24.dp))
+            if (hint) {
+                val beat by rememberInfiniteTransition(label = "tileHint").animateFloat(
+                    .2f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "tileHintAlpha",
+                )
+                Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(9.dp).graphicsLayer { alpha = beat }.background(Aura.Accent, CircleShape))
+            }
+        }
         Spacer(Modifier.size(8.dp))
-        BasicText(label, style = ts(13f, Aura.Text, FontWeight.Bold), maxLines = 1)
+        BasicText(label, style = ts(13f, if (lit) Aura.AccentText else Aura.Text, FontWeight.Bold), maxLines = 1)
     }
 }
 

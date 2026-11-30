@@ -15,7 +15,7 @@ import java.io.InputStream
 import java.net.URLConnection
 import java.net.URLDecoder
 
-/** Saves what a page hands over as a file in the phone's Downloads folder. No download manager, no notification, no extra service. */
+/** Saves what a page hands over as a file in the phone's Downloads folder. No download service and no notification; running downloads are listed in [Transfers]. */
 object Downloads {
     /** A link or button on a page that sends a file. */
     fun save(browser: Browser, app: Context, response: WebResponse) {
@@ -27,7 +27,8 @@ object Downloads {
         val name = fileName(response.headers, response.uri)
         browser.toast("Downloading $name")
         val source = hostOf(response.uri)
-        Thread { write(browser, app, name, mimeType(response.headers, name), body, source) }.start()
+        val transfer = Transfers.start(name, source, length(response.headers))
+        Thread { write(browser, app, name, mimeType(response.headers, name), body, source, transfer) }.start()
     }
 
     /** An image from the long-press menu: fetched with the engine's own network stack (same cookies), then saved. */
@@ -43,7 +44,8 @@ object Downloads {
                     }
                     val name = fileName(value.headers, url)
                     val source = hostOf(url)
-                    Thread { write(browser, app, name, mimeType(value.headers, name), body, source) }.start()
+                    val transfer = Transfers.start(name, source, length(value.headers))
+                    Thread { write(browser, app, name, mimeType(value.headers, name), body, source, transfer) }.start()
                     return null
                 }
             },
@@ -58,7 +60,14 @@ object Downloads {
 
     private fun hostOf(u: String): String = runCatching { Uri.parse(u).host }.getOrNull().orEmpty().removePrefix("www.")
 
-    private fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String) {
+    /** The size the site announced, or -1. A compressed answer announces the compressed size, which says nothing about the file. */
+    private fun length(h: Map<String, String>?): Long {
+        val enc = header(h, "content-encoding")?.trim()?.lowercase().orEmpty()
+        if (enc.isNotEmpty() && enc != "identity") return -1L
+        return header(h, "content-length")?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
+    }
+
+    private fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer) {
         try {
             body.use { input ->
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -71,11 +80,12 @@ object Downloads {
                     val res = app.contentResolver
                     val uri = res.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no place to save")
                     try {
-                        val size = res.openOutputStream(uri)!!.use { out -> input.copyTo(out) }
+                        val size = res.openOutputStream(uri)!!.use { out -> Transfers.pump(transfer, input, out) }
                         res.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
                         // The phone may have renamed it ("name (1).pdf") if there already was one.
                         val shown = res.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
                         DownloadLog.add(app, shown, mime, size, uri.toString(), source)
+                        Transfers.finish(transfer, size)
                     } catch (e: Exception) {
                         res.delete(uri, null, null)
                         throw e
@@ -83,13 +93,20 @@ object Downloads {
                 } else {
                     val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IllegalStateException("no folder")
                     val f = File(dir, name)
-                    val size = f.outputStream().use { out -> input.copyTo(out) }
-                    DownloadLog.add(app, name, mime, size, Uri.fromFile(f).toString(), source)
+                    try {
+                        val size = f.outputStream().use { out -> Transfers.pump(transfer, input, out) }
+                        DownloadLog.add(app, name, mime, size, Uri.fromFile(f).toString(), source)
+                        Transfers.finish(transfer, size)
+                    } catch (e: Exception) {
+                        f.delete()
+                        throw e
+                    }
                 }
             }
             browser.toast("Saved to Downloads: $name")
         } catch (e: Exception) {
-            browser.toast("Download failed")
+            Transfers.fail(transfer)
+            browser.toast(if (transfer.cancelled) "Download canceled" else "Download failed")
         }
     }
 

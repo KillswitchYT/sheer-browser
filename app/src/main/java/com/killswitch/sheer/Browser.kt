@@ -38,6 +38,11 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
 
     /** When the page process last stopped under this tab, to tell a one-off from a loop. */
     var lastStop = 0L
+
+    /** What the engine says about translating this page. Null until it has looked at the page. */
+    var translation by mutableStateOf<PageTranslation?>(null)
+    var translateBusy by mutableStateOf(false)
+    var translateError by mutableStateOf<String?>(null)
 }
 
 /** All open tabs and the one being shown. Lives as long as the process, so the pages survive the screen being rebuilt. */
@@ -317,6 +322,7 @@ class Browser(private val app: Context) {
     private fun attach(t: BTab, s: GeckoSession) {
         s.promptDelegate = PagePrompts(app, this, t)
         s.permissionDelegate = PagePermissions(this, t)
+        s.translationsSessionDelegate = Translate.delegate(t)
         // Tells the glass bars that the page is moving, so they can go easy on the GPU until it rests.
         s.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
@@ -367,7 +373,10 @@ class Browser(private val app: Context) {
             }
         }
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onPageStart(session: GeckoSession, url: String) { t.loading = true; t.progress = 5; t.crashed = false }
+            override fun onPageStart(session: GeckoSession, url: String) {
+                t.loading = true; t.progress = 5; t.crashed = false
+                t.translation = null; t.translateBusy = false; t.translateError = null
+            }
             override fun onPageStop(session: GeckoSession, success: Boolean) { t.loading = false; t.progress = 0 }
             override fun onProgressChange(session: GeckoSession, progress: Int) { t.progress = progress }
             override fun onSecurityChange(session: GeckoSession, securityInfo: GeckoSession.ProgressDelegate.SecurityInformation) {

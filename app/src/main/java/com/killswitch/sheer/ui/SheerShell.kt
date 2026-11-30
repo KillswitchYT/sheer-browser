@@ -222,7 +222,7 @@ fun SheerShell(browser: Browser, jump: Int) {
 
         dialog?.let { (t, m) -> NoticeDialog(barBackdrop, t, m) { dialog = null } }
         if (UiPrefs.barsHidden && !UiPrefs.fullscreen && shown == 0) BarsHandle(barsTop)
-        if (UiPrefs.quickMenu) QuickMenu(browser, barBackdrop, openTab = { switchTo(it) })
+        if (UiPrefs.quickMenu) QuickMenu(browser, barBackdrop)
         UiPrefs.library?.let { w -> key(w) { LibraryScreen(browser, w, barBackdrop) } }
         Extensions.popup?.let { p -> key(p) { ExtensionPopupSheet(barBackdrop, p) } }
         PageAsks.current?.let { ask -> key(ask) { AskDialog(barBackdrop, ask) } }

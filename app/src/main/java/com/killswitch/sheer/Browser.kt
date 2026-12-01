@@ -43,6 +43,9 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     var translation by mutableStateOf<PageTranslation?>(null)
     var translateBusy by mutableStateOf(false)
     var translateError by mutableStateOf<String?>(null)
+
+    /** The video, audio and streams this page has loaded so far (see [Media]). Emptied when a new page starts. */
+    val media = mutableStateListOf<MediaItem>()
 }
 
 /** All open tabs and the one being shown. Lives as long as the process, so the pages survive the screen being rebuilt. */
@@ -376,6 +379,7 @@ class Browser(private val app: Context) {
             override fun onPageStart(session: GeckoSession, url: String) {
                 t.loading = true; t.progress = 5; t.crashed = false
                 t.translation = null; t.translateBusy = false; t.translateError = null
+                t.media.clear()
             }
             override fun onPageStop(session: GeckoSession, success: Boolean) { t.loading = false; t.progress = 0 }
             override fun onProgressChange(session: GeckoSession, progress: Int) { t.progress = progress }

@@ -58,7 +58,7 @@ object Downloads {
         )
     }
 
-    private fun hostOf(u: String): String = runCatching { Uri.parse(u).host }.getOrNull().orEmpty().removePrefix("www.")
+    internal fun hostOf(u: String): String = runCatching { Uri.parse(u).host }.getOrNull().orEmpty().removePrefix("www.")
 
     /** The size the site announced, or -1. A compressed answer announces the compressed size, which says nothing about the file. */
     private fun length(h: Map<String, String>?): Long {
@@ -67,7 +67,7 @@ object Downloads {
         return header(h, "content-length")?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
     }
 
-    private fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer) {
+    internal fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer) {
         try {
             body.use { input ->
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -110,7 +110,7 @@ object Downloads {
         }
     }
 
-    private fun header(h: Map<String, String>?, key: String): String? = h?.entries?.firstOrNull { it.key.equals(key, true) }?.value
+    internal fun header(h: Map<String, String>?, key: String): String? = h?.entries?.firstOrNull { it.key.equals(key, true) }?.value
 
     private fun fileName(h: Map<String, String>?, uri: String): String {
         val cd = header(h, "content-disposition").orEmpty()

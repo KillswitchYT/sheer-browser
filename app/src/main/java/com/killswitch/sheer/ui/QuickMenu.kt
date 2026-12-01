@@ -60,11 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.Extensions
-import com.killswitch.sheer.LinkClean
+import com.killswitch.sheer.Media
 import com.killswitch.sheer.Translate
 import com.killswitch.sheer.glass.LiquidPanel
 import com.kyant.backdrop.Backdrop
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
@@ -72,7 +71,7 @@ import org.mozilla.geckoview.WebExtension
 /**
  * The quick menu: hold the address bar and it rises from the bottom, in glass, with a little bounce. The same things as Firefox's menu:
  * back, forward, share, refresh; bookmark, find, computer version of the site; the extensions (each one opens its own panel); then
- * history and bookmarks, page translation, and a copy of the link with the tracking junk taken off. Downloads and Settings are in the
+ * history and bookmarks, page translation, and the media row that lists the videos and streams the page loaded, to save them. Downloads and Settings are in the
  * bottom bar already.
  */
 @Composable
@@ -83,7 +82,7 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
     var extOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var translateOpen by remember { mutableStateOf(false) }
-    var cleaned by remember { mutableStateOf<Int?>(null) }
+    var mediaOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = .78f, stiffness = Spring.StiffnessMediumLow)) }
 
     /** Slides the menu away, then does [after]. Doing it in this order keeps [after] from being cut off when the menu leaves the screen. */
@@ -195,20 +194,25 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
                     TranslatePanel(tab)
                 }
                 Spacer(Modifier.size(6.dp))
+                val found = tab?.media?.count { Media.ready(it) } ?: 0
+                val mediaArrow by animateFloatAsState(if (mediaOpen) 180f else 0f, tween(220), label = "mediaArrow")
                 MenuRow(
-                    Ic.Link, "Clean link", hasPage, sub = "Copy the address without tracking junk",
-                    trailing = {
-                        AnimatedVisibility(cleaned != null, enter = scaleIn(spring(dampingRatio = .5f, stiffness = Spring.StiffnessMedium), initialScale = .5f) + fadeIn(tween(120))) {
-                            Pill(if (cleaned == 0) "Already clean" else "${cleaned ?: 0} removed")
-                        }
+                    Ic.Download, "Download media", hasPage,
+                    sub = when (found) {
+                        0 -> "Play a video and it shows up here"
+                        1 -> "1 video or stream found"
+                        else -> "$found videos and streams found"
                     },
-                ) {
-                    tab?.url?.let { u ->
-                        val result = LinkClean.clean(u)
-                        browser.copy(result.url, "Clean link")
-                        cleaned = result.removed
-                        scope.launch { delay(1000); close() }
-                    }
+                    trailing = {
+                        AnimatedVisibility(found > 0, enter = scaleIn(spring(dampingRatio = .5f, stiffness = Spring.StiffnessMedium), initialScale = .5f) + fadeIn(tween(120))) {
+                            Pill(found.toString())
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        Icon(Ic.Chevron, Aura.Text, Modifier.size(20.dp).graphicsLayer { rotationZ = 90f + mediaArrow })
+                    },
+                ) { mediaOpen = !mediaOpen }
+                AnimatedVisibility(mediaOpen, enter = expandVertically(tween(240)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
+                    MediaPanel(browser, tab) { after -> close(after) }
                 }
             }
         }

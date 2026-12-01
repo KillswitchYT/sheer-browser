@@ -1,0 +1,355 @@
+package com.killswitch.sheer
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.SystemClock
+import android.util.Log
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicReferenceArray
+import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Saves what the media finder saw. A plain file is streamed to Downloads. A stream (HLS) is read piece by piece, six pieces at a time,
+ * the pieces are put back together in order, and the result is saved as MP4. Named "title - site.ext".
+ */
+object MediaDownload {
+    /** How many pieces may be fetched ahead of the one being written, so the cache folder stays small. */
+    private const val WINDOW = 12
+    private const val WORKERS = 6
+
+    private val videoTypes = mapOf(
+        "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska",
+        "flv" to "video/x-flv", "avi" to "video/x-msvideo", "ts" to "video/mp2t",
+    )
+    private val audioTypes = mapOf(
+        "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "ogg" to "audio/ogg", "oga" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav",
+        "flac" to "audio/flac",
+    )
+
+    fun extensionOf(url: String, mime: String): String {
+        val tail = url.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+        if (videoTypes.containsKey(tail) || audioTypes.containsKey(tail)) return tail
+        val m = mime.lowercase()
+        return when {
+            m == "video/webm" || m == "audio/webm" -> "webm"
+            m == "video/quicktime" -> "mov"
+            m == "video/x-matroska" -> "mkv"
+            m == "video/x-flv" -> "flv"
+            m == "audio/mpeg" || m == "audio/mp3" -> "mp3"
+            m == "audio/mp4" || m == "audio/x-m4a" -> "m4a"
+            m.startsWith("audio/ogg") -> "ogg"
+            m.startsWith("audio/wav") || m == "audio/x-wav" -> "wav"
+            m == "audio/flac" -> "flac"
+            m.startsWith("audio/") -> "m4a"
+            else -> "mp4"
+        }
+    }
+
+    fun mimeOf(ext: String): String = videoTypes[ext] ?: audioTypes[ext] ?: "application/octet-stream"
+
+    /** A plain video or audio file. */
+    fun file(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem) {
+        val site = MediaName.site(pageUrl)
+        val name = MediaName.of(title, pageUrl, extensionOf(item.url, item.mime))
+        val transfer = Transfers.start(name, site, item.size)
+        Transfers.progress(transfer, -1f, "Connecting", 0, 0)
+        browser.toast("Downloading $name")
+        Thread {
+            try {
+                val r = Net.fetch(app, item.url, item.page.ifEmpty { pageUrl })
+                if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
+                val body = r.body ?: throw IOException("the site sent nothing")
+                Transfers.progress(transfer, -1f, "", 0, 0)
+                Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer)
+            } catch (e: Exception) {
+                Log.w("SheerMedia", "file failed: ${e.message}")
+                Transfers.fail(transfer, e.message.orEmpty())
+            }
+        }.start()
+    }
+
+    /** A stream, in the quality of [variant] (null when the stream has only one). */
+    fun stream(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, variant: Hls.Variant?) {
+        val site = MediaName.site(pageUrl)
+        val planned = MediaName.of(title, pageUrl, "mp4")
+        val transfer = Transfers.start(planned, site, -1L)
+        Transfers.progress(transfer, -1f, "Reading the stream", 0, 0)
+        browser.toast("Downloading $planned")
+        Thread {
+            val work = File(app.cacheDir, "media-" + System.nanoTime())
+            try {
+                work.mkdirs()
+                runStream(browser, app, title, pageUrl, site, item, variant, transfer, work)
+            } catch (e: Exception) {
+                Log.w("SheerMedia", "stream failed: ${e.message}")
+                Transfers.fail(transfer, if (transfer.cancelled) "" else e.message.orEmpty())
+                if (transfer.cancelled) browser.toast("Download canceled")
+            } finally {
+                work.deleteRecursively()
+            }
+        }.start()
+    }
+
+    private fun playlist(app: Context, url: String, referer: String): Hls.Media {
+        val m = Hls.media(Net.text(app, url, referer, true), url)
+        if (m.protected) throw IOException("Protected stream (DRM)")
+        if (!m.finished) throw IOException("A live stream")
+        if (m.segments.isEmpty()) throw IOException("Nothing to save in this stream")
+        return m
+    }
+
+    private fun runStream(
+        browser: Browser, app: Context, title: String, pageUrl: String, site: String,
+        item: MediaItem, variant: Hls.Variant?, transfer: Transfer, work: File,
+    ) {
+        val referer = item.page.ifEmpty { pageUrl }
+        val videoList = playlist(app, variant?.url ?: item.url, referer)
+        val audioUrl = variant?.audioGroup?.let { item.audio[it] }
+        val audioList = audioUrl?.let { playlist(app, it, referer) }
+
+        val parts = videoList.segments.size + (audioList?.segments?.size ?: 0) + (if (videoList.init != null) 1 else 0) + (if (audioList?.init != null) 1 else 0)
+        val progress = Progress(transfer, parts)
+        val videoFile = File(work, "video")
+        gather(app, videoList, referer, videoFile, progress, transfer, work)
+        var audioFile: File? = null
+        if (audioList != null) {
+            audioFile = File(work, "audio")
+            gather(app, audioList, referer, audioFile, progress, transfer, work)
+        }
+
+        Transfers.progress(transfer, -1f, "Putting it together", progress.bytes.get(), 0)
+        val joined = File(work, "joined.mp4")
+        val ready: File
+        var ext = "mp4"
+        if (audioFile != null) {
+            if (!mux(listOf(videoFile, audioFile), joined, videoList.seconds, transfer)) throw IOException("Could not join the video and the sound")
+            ready = joined
+        } else if (videoList.init != null) {
+            ready = videoFile
+        } else if (mux(listOf(videoFile), joined, videoList.seconds, transfer)) {
+            ready = joined
+        } else {
+            if (transfer.cancelled) throw IOException("cancelled")
+            ready = videoFile
+            ext = "ts"
+        }
+        if (transfer.cancelled) throw IOException("cancelled")
+        if (ready === joined) {
+            videoFile.delete()
+            audioFile?.delete()
+        }
+        Transfers.progress(transfer, -1f, "Saving", 0, 0)
+        val name = MediaName.of(title, pageUrl, ext)
+        Downloads.write(browser, app, name, mimeOf(ext), ready.inputStream(), site, transfer)
+    }
+
+    /** Counts what has been fetched and tells the Downloads tab a few times a second. Only the thread that writes calls [tick]. */
+    private class Progress(val t: Transfer, val total: Int) {
+        val bytes = AtomicLong(0)
+        val done = AtomicInteger(0)
+        private var mark = SystemClock.elapsedRealtime()
+        private var markBytes = 0L
+        private var smooth = 0L
+
+        fun tick() {
+            val now = SystemClock.elapsedRealtime()
+            if (now - mark < 250) return
+            val b = bytes.get()
+            val rate = (b - markBytes) * 1000 / (now - mark)
+            smooth = if (smooth == 0L) rate else (smooth * 6 + rate * 4) / 10
+            mark = now
+            markBytes = b
+            val d = done.get()
+            Transfers.progress(t, d.toFloat() / total, "Part $d of $total", b, smooth)
+        }
+    }
+
+    /** Fetches every piece of [list] with a few workers at once and writes them to [out] in order. */
+    private fun gather(app: Context, list: Hls.Media, referer: String, out: File, p: Progress, t: Transfer, work: File) {
+        val pieces = ArrayList<Hls.Segment>()
+        list.init?.let { pieces.add(it) }
+        pieces.addAll(list.segments)
+        val files = AtomicReferenceArray<File>(pieces.size)
+        val finished = LinkedBlockingQueue<Int>()
+        val next = AtomicInteger(0)
+        val written = AtomicInteger(0)
+        val failure = AtomicReference<Exception?>(null)
+        val keys = ConcurrentHashMap<String, ByteArray>()
+        val folder = File(work, "pieces-" + out.name).apply { mkdirs() }
+
+        val workers = (1..minOf(WORKERS, pieces.size)).map {
+            Thread {
+                while (!t.cancelled && failure.get() == null) {
+                    val i = next.getAndIncrement()
+                    if (i >= pieces.size) break
+                    while (i - written.get() >= WINDOW && !t.cancelled && failure.get() == null) Thread.sleep(40)
+                    try {
+                        val f = File(folder, "p$i")
+                        piece(app, pieces[i], referer, f, keys, t, p)
+                        files.set(i, f)
+                        p.done.incrementAndGet()
+                        finished.add(i)
+                    } catch (e: Exception) {
+                        failure.compareAndSet(null, e)
+                    }
+                }
+            }.also { it.start() }
+        }
+
+        try {
+            val ready = BooleanArray(pieces.size)
+            out.outputStream().buffered().use { sink ->
+                for (i in pieces.indices) {
+                    while (!ready[i]) {
+                        if (t.cancelled) throw IOException("cancelled")
+                        failure.get()?.let { throw it }
+                        val got = finished.poll(300, TimeUnit.MILLISECONDS)
+                        if (got != null) ready[got] = true
+                        p.tick()
+                    }
+                    val f = files.get(i)
+                    f.inputStream().use { it.copyTo(sink) }
+                    f.delete()
+                    written.incrementAndGet()
+                    p.tick()
+                }
+            }
+        } finally {
+            failure.compareAndSet(null, IOException("stopped"))
+            workers.forEach { it.join(2000) }
+            folder.deleteRecursively()
+        }
+    }
+
+    /** One piece, tried three times, decrypted when the playlist says it is encrypted. */
+    private fun piece(app: Context, seg: Hls.Segment, referer: String, dest: File, keys: ConcurrentHashMap<String, ByteArray>, t: Transfer, p: Progress) {
+        var last: Exception? = null
+        for (attempt in 1..3) {
+            if (t.cancelled) throw IOException("cancelled")
+            try {
+                val range = if (seg.rangeLength > 0 && seg.rangeStart >= 0) "bytes=${seg.rangeStart}-${seg.rangeStart + seg.rangeLength - 1}" else null
+                val r = Net.fetch(app, seg.url, referer, range, true)
+                if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
+                val raw = r.body ?: throw IOException("the site sent nothing")
+                t.open.add(raw)
+                try {
+                    var input: InputStream = raw
+                    val key = seg.key
+                    if (key != null && key.method == "AES-128") input = decrypting(app, key, seg, referer, keys, raw)
+                    dest.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (t.cancelled) throw IOException("cancelled")
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            p.bytes.addAndGet(n.toLong())
+                        }
+                    }
+                } finally {
+                    t.open.remove(raw)
+                    runCatching { raw.close() }
+                }
+                return
+            } catch (e: Exception) {
+                last = e
+                dest.delete()
+                if (t.cancelled) throw e
+                Thread.sleep(400L * attempt)
+            }
+        }
+        throw last ?: IOException("a piece failed")
+    }
+
+    private fun decrypting(app: Context, key: Hls.Key, seg: Hls.Segment, referer: String, keys: ConcurrentHashMap<String, ByteArray>, input: InputStream): InputStream {
+        val uri = key.uri ?: throw IOException("no key address")
+        val bytes = keys[uri] ?: Net.bytes(app, uri, referer, true, 64).also { keys[uri] = it }
+        if (bytes.size != 16) throw IOException("the key is not 16 bytes")
+        val iv = key.iv ?: Hls.ivFromSequence(maxOf(seg.sequence, 0L))
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(bytes, "AES"), IvParameterSpec(iv))
+        return CipherInputStream(input, cipher)
+    }
+
+    /**
+     * Puts the video and audio tracks of [inputs] into one MP4 with the phone's own muxer. False when the phone's decoder library cannot
+     * read or write them, in which case the caller falls back (a plain .ts file) or gives up.
+     */
+    private fun mux(inputs: List<File>, out: File, seconds: Double, t: Transfer): Boolean {
+        val extractors = ArrayList<MediaExtractor>()
+        var muxer: MediaMuxer? = null
+        try {
+            muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val tracks = HashMap<MediaExtractor, HashMap<Int, Int>>()
+            for (f in inputs) {
+                val ex = MediaExtractor()
+                extractors.add(ex)
+                ex.setDataSource(f.absolutePath)
+                val map = HashMap<Int, Int>()
+                for (i in 0 until ex.trackCount) {
+                    val format = ex.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                        map[i] = muxer.addTrack(format)
+                        ex.selectTrack(i)
+                    }
+                }
+                tracks[ex] = map
+            }
+            if (tracks.values.all { it.isEmpty() }) return false
+            muxer.start()
+            val buf = ByteBuffer.allocate(4 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            val length = seconds * 1_000_000.0
+            var tick = SystemClock.elapsedRealtime()
+            while (true) {
+                if (t.cancelled) return false
+                var pick: MediaExtractor? = null
+                var earliest = Long.MAX_VALUE
+                for (ex in extractors) {
+                    if (ex.sampleTrackIndex < 0) continue
+                    val at = ex.sampleTime
+                    if (at in 0 until earliest) { earliest = at; pick = ex }
+                }
+                val ex = pick ?: break
+                val size = ex.readSampleData(buf, 0)
+                if (size < 0) break
+                val target = tracks[ex]?.get(ex.sampleTrackIndex)
+                if (target != null) {
+                    val key = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    info.set(0, size, ex.sampleTime, key)
+                    muxer.writeSampleData(target, buf, info)
+                }
+                ex.advance()
+                val now = SystemClock.elapsedRealtime()
+                if (now - tick > 300 && length > 0) {
+                    tick = now
+                    Transfers.progress(t, (earliest / length).toFloat().coerceIn(0f, 1f), "Making an MP4", 0, 0)
+                }
+            }
+            muxer.stop()
+            return true
+        } catch (e: Exception) {
+            Log.w("SheerMedia", "mux failed: ${e.message}")
+            return false
+        } finally {
+            runCatching { muxer?.release() }
+            extractors.forEach { runCatching { it.release() } }
+        }
+    }
+}

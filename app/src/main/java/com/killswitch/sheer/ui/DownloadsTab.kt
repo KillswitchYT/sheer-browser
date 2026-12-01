@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -114,17 +115,24 @@ private fun TransferRow(t: Transfer, modifier: Modifier) {
     val finished = t.state == 2
     val fraction = when {
         finished -> 1f
+        t.fraction >= 0f -> t.fraction
         t.total > 0 && t.done <= t.total -> t.done.toFloat() / t.total
         else -> -1f
     }
     val status = when {
-        failed -> "Failed. Tap the cross to remove it."
+        failed -> if (t.label.isNotEmpty()) "Failed: ${t.label}. Tap the cross to remove it." else "Failed. Tap the cross to remove it."
         finished -> "Done"
         else -> {
             val parts = ArrayList<String>()
-            parts.add(if (t.total > 0) "${sizeLabel(t.done)} of ${sizeLabel(t.total)}" else sizeLabel(t.done))
+            if (t.label.isNotEmpty()) parts.add(t.label)
+            if (t.total > 0) parts.add("${sizeLabel(t.done)} of ${sizeLabel(t.total)}") else if (t.done > 0) parts.add(sizeLabel(t.done))
             if (t.speed > 0) parts.add(sizeLabel(t.speed) + "/s")
-            if (t.total > 0 && t.speed > 0 && t.done <= t.total) parts.add(etaLabel((t.total - t.done) / t.speed))
+            if (t.total > 0 && t.speed > 0 && t.done <= t.total && t.fraction < 0f) {
+                parts.add(etaLabel((t.total - t.done) / t.speed))
+            } else if (t.fraction > 0.03f && t.fraction < 1f) {
+                val spent = SystemClock.elapsedRealtime() - t.startedAt
+                parts.add(etaLabel((spent * (1f - t.fraction) / t.fraction / 1000).toLong()))
+            }
             parts.joinToString("  \u2022  ")
         }
     }

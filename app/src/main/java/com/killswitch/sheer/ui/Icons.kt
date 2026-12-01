@@ -12,10 +12,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
 
-enum class Ic { World, Setup, Plus, Chevron, Back, Reload, Tabs, Lock, Trash, Alert, Search, Close, Check, Copy, Shield, Info, Moon, Sun, Private, Clock, More, Star, Download, File, Share, Desktop, Puzzle, Link, Translate }
+enum class Ic { World, Setup, Plus, Chevron, Back, Reload, Tabs, Lock, Trash, Alert, Search, Close, Check, Copy, Shield, Info, Moon, Sun, Private, Clock, More, Star, Download, File, Share, Desktop, Puzzle, Translate }
 
 /** Tiny stroke icons drawn on a canvas, so the app needs no icon library. */
 @Composable
@@ -125,10 +124,6 @@ fun Icon(kind: Ic, color: Color, modifier: Modifier = Modifier.size(24.dp)) {
                 val p = Path(); p.moveTo(.14f * s, .22f * s); p.lineTo(.86f * s, .22f * s); p.lineTo(.86f * s, .66f * s); p.lineTo(.14f * s, .66f * s); p.close()
                 drawPath(p, color, style = st)
                 val b = Path(); b.moveTo(.36f * s, .82f * s); b.lineTo(.64f * s, .82f * s); drawPath(b, color, style = st)
-            }
-            Ic.Link -> rotate(-45f, c) {
-                drawRoundRect(color, Offset(s * .08f, s * .36f), Size(s * .52f, s * .28f), CornerRadius(s * .14f), style = st)
-                drawRoundRect(color, Offset(s * .40f, s * .36f), Size(s * .52f, s * .28f), CornerRadius(s * .14f), style = st)
             }
             Ic.Translate -> {
                 line(.1f, .52f, .26f, .14f); line(.26f, .14f, .42f, .52f); line(.16f, .4f, .36f, .4f)

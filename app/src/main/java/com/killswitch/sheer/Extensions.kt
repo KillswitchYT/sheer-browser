@@ -68,6 +68,24 @@ object Extensions {
                 override fun onReady(extension: WebExtension) { refresh() }
             },
         )
+        Media.start(context, b)
+        controller.ensureBuiltIn(Media.URI, Media.ID).then(
+            object : GeckoResult.OnValueListener<WebExtension, Void> {
+                override fun onValue(value: WebExtension?): GeckoResult<Void>? {
+                    if (value != null) {
+                        Media.listen(value)
+                        controller.setAllowedInPrivateBrowsing(value, true)
+                    }
+                    return null
+                }
+            },
+            object : GeckoResult.OnExceptionListener<Void> {
+                override fun onException(exception: Throwable): GeckoResult<Void>? {
+                    Log.w("SheerExt", "media finder did not start", exception)
+                    return null
+                }
+            },
+        )
         controller.ensureBuiltIn(UBLOCK_URI, UBLOCK_ID).then(
             object : GeckoResult.OnValueListener<WebExtension, Void> {
                 override fun onValue(value: WebExtension?): GeckoResult<Void>? {
@@ -95,7 +113,7 @@ object Extensions {
         controller.list().then(
             object : GeckoResult.OnValueListener<List<WebExtension>, Void> {
                 override fun onValue(value: List<WebExtension>?): GeckoResult<Void>? {
-                    val all = value.orEmpty()
+                    val all = value.orEmpty().filter { it.id != Media.ID }
                     Log.i("SheerExt", "installed: ${all.map { it.id }}")
                     all.forEach { wire(it); loadIcon(it) }
                     list = all

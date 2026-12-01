@@ -1,4 +1,5 @@
-import com.killswitch.sheer.LinkClean
+import com.killswitch.sheer.Hls
+import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.Patch
 import com.killswitch.sheer.UrlInput
@@ -125,15 +126,39 @@ fun main() {
     check("web links are allowed in", UrlInput.isWeb("https://example.com") && UrlInput.isWeb("http://example.com/a"))
     check("anything else is refused", !UrlInput.isWeb("javascript:alert(1)") && !UrlInput.isWeb("file:///sdcard/x") && !UrlInput.isWeb("intent://x") && !UrlInput.isWeb(null) && !UrlInput.isWeb(""))
 
-    section("clean link")
-    check("utm and click ids go, the rest stays", LinkClean.clean("https://example.com/a?utm_source=x&id=5&fbclid=abc#top").let { it.url == "https://example.com/a?id=5#top" && it.removed == 2 })
-    check("a link with no query is untouched", LinkClean.clean("https://example.com/a").let { it.url == "https://example.com/a" && it.removed == 0 })
-    check("nothing left means no question mark", LinkClean.clean("https://example.com/a?utm_medium=x&gclid=1").let { it.url == "https://example.com/a" && it.removed == 2 })
-    check("a normal parameter called ref stays", LinkClean.clean("https://github.com/o/r/blob/x?ref=main").let { it.url == "https://github.com/o/r/blob/x?ref=main" && it.removed == 0 })
-    check("names are matched in any case", LinkClean.clean("https://example.com/?UTM_Source=a&q=1").let { it.url == "https://example.com/?q=1" && it.removed == 1 })
-    check("si goes on youtube but not elsewhere", LinkClean.clean("https://youtu.be/abc?si=xyz&t=30").url == "https://youtu.be/abc?t=30" && LinkClean.clean("https://example.com/?si=3").removed == 0)
-    check("a parameter with no value is still caught", LinkClean.clean("https://example.com/?utm_source&a=b").url == "https://example.com/?a=b")
-    check("an untouched link keeps its odd empty parts", LinkClean.clean("https://example.com/?a=1&&b=2").url == "https://example.com/?a=1&&b=2")
+    section("media names")
+    check("title, site, extension", MediaName.of("Cool Clip - YouTube", "https://www.youtube.com/watch?v=1", "mp4") == "Cool Clip - youtube.com.mp4")
+    check("a site name that is not on the title stays", MediaName.of("Cool Clip", "https://m.example.org/v/3", "webm") == "Cool Clip - example.org.webm")
+    check("bars and colons are taken out", MediaName.of("Ep 2: The \"End\"? | Some Show", "https://tv.example.com/x", "mp4") == "Ep 2 The End Some Show - tv.example.com.mp4")
+    check("a bar tail that is the site goes", MediaName.title("Big Match | Example TV", "exampletv.com") == "Big Match")
+    check("an empty title becomes video", MediaName.of("  ", "https://example.com", "mp3") == "video - example.com.mp3")
+    check("a long title is cut", MediaName.title("a".repeat(300), "example.com").length == 100)
+    check("the extension is lower case with no dot", MediaName.of("x", "https://example.com", ".MP4").endsWith(".mp4"))
+
+    section("hls")
+    val masterText = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",URI=\"audio/en.m3u8\"\n" +
+        "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.4d401e,mp4a.40.2\",AUDIO=\"aud\"\nlow/index.m3u8\n" +
+        "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"aud\"\nhttps://cdn.example.com/hi/index.m3u8?t=1\n"
+    check("a master playlist is told apart", Hls.isMaster(masterText) && !Hls.isMaster("#EXTM3U\n#EXTINF:4,\na.ts\n"))
+    val m = Hls.master(masterText, "https://example.com/v/master.m3u8")
+    check("qualities come best first", m.variants.size == 2 && m.variants[0].height == 720 && m.variants[1].height == 360)
+    check("relative and absolute links both resolve", m.variants[0].url == "https://cdn.example.com/hi/index.m3u8?t=1" && m.variants[1].url == "https://example.com/v/low/index.m3u8")
+    check("the audio group points at its playlist", m.audio["aud"] == "https://example.com/v/audio/en.m3u8" && m.variants[0].audioGroup == "aud")
+    check("a quoted comma stays inside the value", m.variants[0].codecs == "avc1.4d401f,mp4a.40.2")
+    check("labels", Hls.label(m.variants[0]) == "720p" && Hls.label(Hls.Variant("u", 2400000, 0, 0, "", null)) == "2.4 Mbps")
+    val vod = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\",IV=0x000102030405060708090a0b0c0d0e0f\n#EXTINF:4.5,\nseg7.ts\n#EXTINF:3.5,\nseg8.ts\n#EXT-X-ENDLIST\n"
+    val v = Hls.media(vod, "https://example.com/v/index.m3u8")
+    check("segments, order and numbers", v.segments.size == 2 && v.segments[0].url == "https://example.com/v/seg7.ts" && v.segments[0].sequence == 7L && v.segments[1].sequence == 8L)
+    check("length adds up and the end is seen", v.seconds == 8.0 && v.finished && !v.protected)
+    check("the key and its iv are read", v.segments[0].key?.uri == "https://example.com/v/k.bin" && v.segments[0].key?.iv?.size == 16 && v.segments[0].key?.iv?.get(15) == 15.toByte())
+    check("no iv means the sequence number", Hls.ivFromSequence(258)[15] == 2.toByte() && Hls.ivFromSequence(258)[14] == 1.toByte())
+    val live = Hls.media("#EXTM3U\n#EXTINF:6,\na.ts\n", "https://example.com/l.m3u8")
+    check("a stream with no end is not finished", !live.finished)
+    val drm = Hls.media("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n", "https://example.com/l.m3u8")
+    check("drm is flagged", drm.protected)
+    val fmp4 = Hls.media("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\n#EXT-X-BYTERANGE:1000@200\nf.m4s\n#EXTINF:4,\n#EXT-X-BYTERANGE:500\nf.m4s\n#EXT-X-ENDLIST\n", "https://example.com/p/i.m3u8")
+    check("an init piece is kept apart", fmp4.init?.url == "https://example.com/p/init.mp4" && fmp4.segments.size == 2)
+    check("byte ranges follow each other", fmp4.segments[0].rangeStart == 200L && fmp4.segments[0].rangeLength == 1000L && fmp4.segments[1].rangeStart == 1200L && fmp4.segments[1].rangeLength == 500L)
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)

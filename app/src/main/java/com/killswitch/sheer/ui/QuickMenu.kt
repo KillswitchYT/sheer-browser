@@ -60,7 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.Extensions
+import com.killswitch.sheer.GoogleTranslate
 import com.killswitch.sheer.Media
+import com.killswitch.sheer.Privacy
 import com.killswitch.sheer.Translate
 import com.killswitch.sheer.glass.LiquidPanel
 import com.kyant.backdrop.Backdrop
@@ -180,18 +182,20 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
 
                 Spacer(Modifier.size(10.dp))
                 val translation = tab?.translation
-                val offered = translation != null && translation.from != null && translation.supported && translation.from != translation.to && !translation.requested
-                val translated = translation?.visible == true
+                val wrapped = tab != null && GoogleTranslate.isWrapped(tab.url)
+                val offered = translation != null && translation.from != null && (Privacy.onlineTranslate || translation.supported) &&
+                    translation.from != translation.to && !translation.requested && !wrapped
+                val translated = translation?.visible == true || (Privacy.onlineTranslate && wrapped)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Tile(Ic.Clock, "History") { close { UiPrefs.library = 0 } }
                     Tile(Ic.Star, "Bookmarks") { close { UiPrefs.library = 1 } }
                     Tile(Ic.Translate, if (translated) "Translated" else "Translate", enabled = hasPage, hint = offered, lit = translated) {
                         translateOpen = !translateOpen
-                        if (translateOpen) Translate.checkEngine()
+                        if (translateOpen && !Privacy.onlineTranslate) Translate.checkEngine()
                     }
                 }
                 AnimatedVisibility(translateOpen, enter = expandVertically(tween(240)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
-                    TranslatePanel(tab)
+                    TranslatePanel(browser, tab) { after -> close(after) }
                 }
                 Spacer(Modifier.size(6.dp))
                 val found = tab?.media?.count { Media.ready(it) } ?: 0

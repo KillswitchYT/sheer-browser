@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun start(b: Bundle?) {
+        Privacy.load(this)
         UiPrefs.addressTop = Settings.addressTop(this)
         UiPrefs.pageUnder = Settings.pageUnder(this)
         UiPrefs.frosted = Settings.frosted(this)

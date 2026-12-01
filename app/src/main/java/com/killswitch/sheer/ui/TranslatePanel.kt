@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.BTab
+import com.killswitch.sheer.Browser
+import com.killswitch.sheer.GoogleTranslate
+import com.killswitch.sheer.Privacy
 import com.killswitch.sheer.Translate
 
 private const val INFO = 0
@@ -29,27 +32,35 @@ private const val BUSY = 2
 private const val SHOWN = 3
 private const val READY = 4
 
-/** The part of the quick menu that opens under the Translate tile: what language the page is in, what it costs, and the button. */
+/**
+ * The part of the quick menu that opens under the Translate tile: what language the page is in, what it costs, and the button. What it
+ * does depends on the privacy choice: on the phone with downloaded language files (private), or through Google Translate (convenient).
+ */
 @Composable
-fun TranslatePanel(tab: BTab?) {
+fun TranslatePanel(browser: Browser, tab: BTab?, close: (() -> Unit) -> Unit) {
     val ctx = LocalContext.current
+    val online = Privacy.onlineTranslate
     val tr = tab?.translation
-    val problem = tab?.translateError ?: if (tr?.error != null) "Translation hit a problem. Try again." else null
-    val busy = tab != null && (tab.translateBusy || (tr != null && tr.requested && !tr.visible && tr.error == null))
+    val problem = tab?.translateError ?: if (!online && tr?.error != null) "Translation hit a problem. Try again." else null
+    val busy = !online && tab != null && (tab.translateBusy || (tr != null && tr.requested && !tr.visible && tr.error == null))
     val from = tr?.from
-    val to = tr?.to ?: "en"
+    val to = tr?.to ?: Translate.deviceLanguage
+    val wrapped = tab != null && GoogleTranslate.isWrapped(tab.url)
+    val canWrap = tab != null && GoogleTranslate.wrap(tab.url, to) != null
 
     var bytes by remember(from, to) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(from, to, tr?.supported) {
-        if (from != null && tr?.supported == true && from != to) Translate.size(from, to) { bytes = it }
+    LaunchedEffect(from, to, tr?.supported, online) {
+        if (!online && from != null && tr?.supported == true && from != to) Translate.size(from, to) { bytes = it }
     }
 
-    val engineOff = Translate.engine == false
+    val engineOff = !online && Translate.engine == false
     val noPage = tab == null || tab.url.isEmpty()
     val phase = when {
         engineOff || noPage -> INFO
+        online && wrapped -> SHOWN
         problem != null -> FAILED
         busy -> BUSY
+        online -> if ((from != null && from == to) || !canWrap) INFO else READY
         tr?.visible == true -> SHOWN
         tr != null && from != null && tr.supported && from != to -> READY
         else -> INFO
@@ -63,7 +74,7 @@ fun TranslatePanel(tab: BTab?) {
             when (shown) {
                 FAILED -> {
                     Line(problem ?: "Translation failed. Try again.")
-                    if (tab != null && from != null) Action("Try again") { Translate.run(tab, from, to) }
+                    if (!online && tab != null && from != null) Action("Try again") { Translate.run(tab, from, to) }
                 }
                 BUSY -> {
                     Line("Translating from $fromName")
@@ -71,11 +82,19 @@ fun TranslatePanel(tab: BTab?) {
                     Box(Modifier.padding(top = 12.dp)) { ProgressLine(-1f) }
                     if (tab != null) Action("Stop", primary = false) { Translate.restore(tab) }
                 }
-                SHOWN -> {
+                SHOWN -> if (online) {
+                    Line("Translated by Google Translate")
+                    Sub("The page is shown through Google. Links you follow stay translated.")
+                    if (tab != null) Action("Show original", primary = false) { close { Translate.showOriginal(browser, tab) } }
+                } else {
                     Line("Translated from $fromName to $toName")
                     if (tab != null) Action("Show original", primary = false) { Translate.restore(tab) }
                 }
-                READY -> {
+                READY -> if (online) {
+                    Line(if (from != null) "$fromName \u2192 $toName" else "Translate this page to $toName")
+                    Sub("Google fetches and translates the page, so it sees the address and the text. Pages you are logged in to will not work.")
+                    if (tab != null) Action("Translate") { close { Translate.runOnline(browser, tab, to) } }
+                } else {
                     val metered = remember { Translate.metered(ctx) }
                     Line("$fromName \u2192 $toName")
                     if (size != null && size > 0) {
@@ -87,6 +106,8 @@ fun TranslatePanel(tab: BTab?) {
                     when {
                         engineOff -> "Translation is not available on this phone."
                         noPage -> "Open a page first."
+                        online && from != null && from == to -> "This page is already in $toName."
+                        online -> "Google cannot translate this address."
                         tr == null -> "Reading the page language. If this stays put, this page can't be translated."
                         from == null -> "Could not tell which language this page is in."
                         from == to -> "This page is already in $toName."

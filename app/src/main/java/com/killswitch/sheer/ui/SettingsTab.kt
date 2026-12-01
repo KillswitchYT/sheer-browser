@@ -1,5 +1,13 @@
 package com.killswitch.sheer.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import com.killswitch.sheer.Privacy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -60,6 +68,29 @@ internal fun Section(index: Int, seen: MutableSet<Any>, title: String, sub: Stri
             BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Block(content)
+    }
+}
+
+/** One feature with two sides, private or convenient. The line under the title spells out what the chosen side does. */
+@Composable
+private fun PrivacyPick(title: String, privateText: String, convenientText: String, isPrivate: Boolean, onPick: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().topHairline().padding(vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(title, modifier = Modifier.weight(1f), style = ts(16f, weight = FontWeight.Bold))
+            Side("Private", isPrivate) { onPick(true) }
+            Spacer(Modifier.size(6.dp))
+            Side("Convenient", !isPrivate) { onPick(false) }
+        }
+        Spacer(Modifier.size(6.dp))
+        BasicText(if (isPrivate) privateText else convenientText, style = ts(13f, Aura.Muted))
+    }
+}
+
+@Composable
+private fun Side(label: String, selected: Boolean, onClick: () -> Unit) {
+    val fill by animateColorAsState(if (selected) Aura.Accent else Aura.overlay(.12f), tween(180), label = "sideFill")
+    Box(Modifier.background(fill, RoundedCornerShape(50)).pressable(onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        BasicText(label, style = ts(13f, if (selected) Aura.OnAccent else Aura.Text, FontWeight.ExtraBold), maxLines = 1)
     }
 }
 
@@ -199,8 +230,6 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     val sysDark = isSystemInDarkTheme()
     var theme by remember { mutableIntStateOf(Settings.theme(ctx)) }
     var engine by remember { mutableIntStateOf(Settings.engine(ctx)) }
-    var strict by remember { mutableStateOf(Settings.strictTracking(ctx)) }
-    var https by remember { mutableStateOf(Settings.httpsOnly(ctx)) }
     var safe by remember { mutableStateOf(Settings.safeBrowsing(ctx)) }
     var top by remember { mutableStateOf(UiPrefs.addressTop) }
     var under by remember { mutableStateOf(UiPrefs.pageUnder) }
@@ -266,11 +295,37 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
 
         item {
             Section(5, seen, "Privacy", "Applied to every page, right away.") {
-                ToggleRow("Strict tracking protection", "Blocks trackers, fingerprinting and crypto miners.", strict, true) {
-                    strict = it; Settings.flag(ctx, "etp", it); Gecko.applyTracking(ctx)
+                Choice("Private", "Trackers blocked, secure pages only, translation on this phone (needs a one-time download of the language).", Privacy.mode == Privacy.PRIVATE, true) {
+                    Privacy.choose(ctx, Privacy.PRIVATE)
                 }
-                ToggleRow("HTTPS only", "Refuses pages that cannot be loaded securely.", https, false) {
-                    https = it; Settings.flag(ctx, "https", it); Gecko.applyHttps(ctx)
+                Choice("Convenient", "Fewer broken sites and instant translation through Google, which then sees the pages you translate.", Privacy.mode == Privacy.CONVENIENT, false) {
+                    Privacy.choose(ctx, Privacy.CONVENIENT)
+                }
+                Choice("Advanced", "Pick private or convenient for each feature yourself.", Privacy.mode == Privacy.ADVANCED, false) {
+                    Privacy.choose(ctx, Privacy.ADVANCED)
+                }
+                AnimatedVisibility(
+                    Privacy.mode == Privacy.ADVANCED,
+                    enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+                    exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
+                ) {
+                    Column {
+                        PrivacyPick(
+                            "Translate", "Runs on this phone. The first time for a language it downloads a model from Mozilla.",
+                            "Google Translate: instant, but Google sees the address and text of the page.",
+                            Privacy.onlineTranslate.not(),
+                        ) { Privacy.pickTranslate(ctx, it) }
+                        PrivacyPick(
+                            "Tracking protection", "Strict: blocks trackers, fingerprinting and crypto miners. Some sites break.",
+                            "Standard: blocks the well known trackers and breaks fewer sites.",
+                            Privacy.strictTracking,
+                        ) { Privacy.pickTracking(ctx, it) }
+                        PrivacyPick(
+                            "Secure pages", "HTTPS only: pages that cannot be loaded securely are refused.",
+                            "Old plain http pages load too.",
+                            Privacy.httpsOnly,
+                        ) { Privacy.pickHttps(ctx, it) }
+                    }
                 }
                 ToggleRow("Dangerous site warnings", "A list of bad sites, checked on the phone.", safe, false) {
                     safe = it; Settings.flag(ctx, "sb", it); Gecko.applySafeBrowsing(ctx)

@@ -73,6 +73,26 @@ object Translate {
         }
     }
 
+    /** What the person's phone is set to, as a language code. The language a page gets translated into. */
+    val deviceLanguage: String get() = Locale.getDefault().language.ifEmpty { "en" }
+
+    /** The convenient way: the tab goes to the address where Google shows the page translated. */
+    fun runOnline(browser: Browser, tab: BTab, to: String) {
+        val address = GoogleTranslate.wrap(tab.url, to)
+        if (address == null) {
+            tab.translateError = "Google cannot translate this address."
+            return
+        }
+        tab.translateError = null
+        browser.go(address)
+    }
+
+    /** Back to the page itself: off Google's address when it is translated that way, otherwise the engine puts the text back. */
+    fun showOriginal(browser: Browser, tab: BTab) {
+        val back = GoogleTranslate.original(tab.url)
+        if (back != null) browser.go(back) else restore(tab)
+    }
+
     fun run(tab: BTab, from: String, to: String) {
         val session = tab.session ?: return
         tab.translateBusy = true

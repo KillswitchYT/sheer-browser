@@ -1,3 +1,4 @@
+import com.killswitch.sheer.GoogleTranslate
 import com.killswitch.sheer.Hls
 import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
@@ -159,6 +160,28 @@ fun main() {
     val fmp4 = Hls.media("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\n#EXT-X-BYTERANGE:1000@200\nf.m4s\n#EXTINF:4,\n#EXT-X-BYTERANGE:500\nf.m4s\n#EXT-X-ENDLIST\n", "https://example.com/p/i.m3u8")
     check("an init piece is kept apart", fmp4.init?.url == "https://example.com/p/init.mp4" && fmp4.segments.size == 2)
     check("byte ranges follow each other", fmp4.segments[0].rangeStart == 200L && fmp4.segments[0].rangeLength == 1000L && fmp4.segments[1].rangeStart == 1200L && fmp4.segments[1].rangeLength == 500L)
+
+    section("google translate address")
+    val tail = "_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=wapp"
+    check("a normal address", GoogleTranslate.wrap("https://ar.wikipedia.org/wiki/X?a=1#f", "en") == "https://ar-wikipedia-org.translate.goog/wiki/X?a=1&$tail#f")
+    check("no path gets a slash and no query gets a question mark", GoogleTranslate.wrap("https://example.com", "en") == "https://example-com.translate.goog/?$tail")
+    check("a hyphen in the host is doubled", GoogleTranslate.wrap("https://foo-bar.example.com/x", "en") == "https://foo--bar-example-com.translate.goog/x?$tail")
+    check("the language code is passed on", GoogleTranslate.wrap("https://example.com/", "ar")!!.contains("_x_tr_tl=ar&_x_tr_hl=ar"))
+    check("addresses Google cannot do are refused", listOf("about:blank", "file:///x", "https://192.168.0.1/", "https://example.com:8080/", "https://u:p@example.com/", "https://localhost/", "https://xn--57hw060o.com/", "https://en-us.example.com/", "https://example-com.translate.goog/").all { GoogleTranslate.wrap(it, "en") == null })
+    check("it knows a translated address", GoogleTranslate.isWrapped("https://ar-wikipedia-org.translate.goog/wiki/X?$tail") && !GoogleTranslate.isWrapped("https://ar.wikipedia.org/"))
+    check("going back gives the page again", listOf("https://ar.wikipedia.org/wiki/X?a=1#f", "https://foo-bar.example.com/x", "https://example.com/").all { GoogleTranslate.original(GoogleTranslate.wrap(it, "en")!!) == it })
+    check("google's own host table", listOf(
+        "https://example-com.translate.goog" to "example.com",
+        "https://foo-example-com.translate.goog" to "foo.example.com",
+        "https://foo--example-com.translate.goog" to "foo-example.com",
+        "https://0-57hw060o-com.translate.goog/?_x_tr_enc=0" to "xn--57hw060o.com",
+        "https://1-en--us-example-com.translate.goog/?_x_tr_enc=1" to "en-us.example.com",
+        "https://0-en----w45as309w-com.translate.goog/?_x_tr_enc=0" to "xn--en--w45as309w.com",
+        "https://1-0-----16pw588q-com.translate.goog/?_x_tr_enc=0,1" to "xn----16pw588q.com",
+        "https://lanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch-co-uk.translate.goog/?_x_tr_hp=www-l" to "www.llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch.co.uk",
+    ).all { (u, h) -> GoogleTranslate.original(u)!!.substringAfter("https://").substringBefore('/') == h })
+    check("the translate parameters come off, the others stay", GoogleTranslate.original("https://ar-wikipedia-org.translate.goog/w?id=5&$tail#x") == "https://ar.wikipedia.org/w?id=5#x")
+    check("language codes", GoogleTranslate.code("zh") == "zh-CN" && GoogleTranslate.code("zh-Hant-TW") == "zh-TW" && GoogleTranslate.code("pt-BR") == "pt" && GoogleTranslate.code("nb") == "no" && GoogleTranslate.code("en") == "en")
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)

@@ -1,6 +1,6 @@
 # Sheer handoff
 
-State when this was written: build **v0.1.34** (versionCode 134), source commit see `git log` on `main` of https://github.com/KillswitchYT/sheer-browser (public).
+State when this was written: build **v0.1.38** (versionCode 138; version numbers follow the Actions run number, so a failed run burns a number: 0.1.35 never shipped), source commit see `git log` on `main` of https://github.com/KillswitchYT/sheer-browser (public).
 The GitHub repo is the source of truth. If it is newer than this file, trust the repo and read `git log`.
 
 ## 1. What this is
@@ -16,6 +16,7 @@ The user builds nothing locally. Everything compiles on GitHub Actions and is dr
 - Replies are read on a phone: lead with the answer, short, plain words, about one or two screens. If they say their head hurts, simplify.
 - They do NOT want long CI tests ("what's the point if I'm gonna test it anyway"). Keep the emulator test to start + open a link.
 - They are impatient with limits: do the work, do not ask questions you can answer yourself. One question at most, only when needed.
+- When they say "plan first / lmk before doing it", give a short plan and wait for approval; when they say "go" or give a clear spec, build it. They also like being told what is NOT done and why (they accept limits, they hate surprises).
 - They send screenshots of the real app. Read them carefully and say what you see before changing anything.
 - Their GitHub token is in no file. Never write it into any file, zip, git config or reply (see section 6).
 - OWNER RULES from this long session: do NOT run long emulator tests on every build and do not spend context checking what the owner can check on the phone ("Just build and tell me how to test and I'll test"). After a green build: verify the APK (fingerprint, permissions, patch rebuild), then give SHORT numbered test steps. They also said context/limits are tight, so keep replies short and keep tool output small.
@@ -39,7 +40,7 @@ The user builds nothing locally. Everything compiles on GitHub Actions and is dr
   (`compileSdk { version = release(37) { minorApiLevel = 2 } }`), because GeckoView 160 refuses anything older. The R8 release is the app.
 - Never touch the user's other repos (bulletproof-alarm, Mini-Compressor, MiniCompressor, cool-keyboard, idk). aura-alarm is read-only reference.
 
-## 4. What exists (v0.1.34)
+## 4. What exists (v0.1.38)
 Bottom bar: Browse, Tabs, Downloads, Settings (glass tab bar, Kyant animation kept). History, Bookmarks and the Extensions manager are full-screen pages opened from the quick menu (`LibraryScreen`).
 - **Browse**: GeckoView page (TextureView backend so glass can see it), glass address bar. The address PILL: tap = edit address, HOLD = quick menu, swipe DOWN = hide address bar and tab bar (`UiPrefs.barsHidden`; `BarsHandle` or Back brings them back). Find in page replaces the address bar while open. Back/forward/reload, progress line, start page, crash page, tab restore, links from other apps (default-browser filter), fullscreen video (bars gone, landscape; Back exits).
 - **Quick menu** (`ui/QuickMenu.kt`): slide-up glass sheet with a spring: Back, Forward, Share, Refresh/Stop; Bookmark page; Find in page; Desktop site switch (`Browser.toggleDesktop`); Extensions (expandable, Firefox style: icon, name, badge number, gear; tap = that extension's popup in `ExtensionPopupSheet`); Manage extensions; More (Copy link); tiles History, Bookmarks, Translate (opens `ui/TranslatePanel.kt` in place); Download media row (expands `ui/MediaPanel.kt`; pill shows how many videos/streams the page loaded). Downloads and Settings were REMOVED from the menu (the bottom bar has both). The Extensions subtitle uses `tsg` (white 85% + soft shadow) because the old muted blue-grey was unreadable on a bright page.
@@ -132,7 +133,8 @@ NOT verified on a phone: everything since 0.1.19. Especially: that uBlock Origin
 - **Scrolling lag (unsolved, the owner's main complaint)**. Firefox is smooth on their A52, Sheer is not. Their Smoothness report on 0.1.18 at 60 Hz: average 31.5 ms per frame, 97% slower than 16.7 ms, 25% slower than 33 ms, worst 103 to 141 ms, and hiding the bars while scrolling changed NOTHING, so glass is probably not the cost (assuming the bars really hid: nobody confirmed the scroll signal fires). Suspects: the TextureView route plus Compose `layerBackdrop` layering. Tried: baseline profile + ProfileInstaller (effect only after the phone's idle dexopt), loading-bar recomposition fix, Calm glass (small effect), skipping the hidden background, frame meter with breakdown (UI thread / hand-off / swap / GPU). Not worth repeating: a SurfaceView page in this layered Compose screen shows a blank page AND freezes the app (ANR), forced compile on the emulator changed neither start time nor scroll, shared-glass-capture and library swaps (Glasmio, QWEA0, Prismal, Cloudy, ntvien perf branches) would gain 6 to 17% at most and none removes the TextureView cost. Still open: a plain test screen that hosts only GeckoView (TextureView vs SurfaceView, no glass, no Compose) to see whether the TextureView itself or Sheer's layers are slow; the PixelCopy hybrid (keeps refraction on a SurfaceView, glass lags the page); asking the owner for Smoothness numbers (breakdown lines) and what Settings > About > Compiled code says. The owner said they would send results later.
 - **uBlock start is unverified** (see section 7). If the owner reports an empty extension list or freezes: read `SheerExt` log lines (`Extensions.kt` logs start, built-in ready, installed list, toolbar button), Settings > About > Recent stops now shows the main-thread stack of a freeze. A delayed start of the extension (after the first page loads) is the first thing to try if it competes with startup.
 - A JS `prompt()` answered after typing in the field once left the page looking unchanged on the emulator while the page's JavaScript did get the value (heartbeat test showed `v=Sam`). Probably a repaint issue. Do not `clearFocus()` before answering a `<select>` (Gecko then withdraws the list): it is only done for questions with a text field.
-- Not done: HTTP auth prompt, remembering a site's permission answer, native date/time/colour pickers, Passwords screen, a real download manager (progress, pause, notifications), per-extension permission editing, the privacy audit (what Sheer still connects to: Mozilla services in the engine, addons.mozilla.org only when asked, GitHub only for the opt-in updater).
+- Not done: HTTP auth prompt, remembering a site's permission answer, native date/time/colour pickers, Passwords screen, pause/resume and notifications for downloads (progress rows and cancel exist), per-extension permission editing, the privacy audit (what Sheer still connects to: Mozilla services in the engine, addons.mozilla.org only when asked, GitHub only for the opt-in updater).
+- The owner found on-device translation slow (CPU wasm engine on an A52, plus a one-time model download from Mozilla). That is inherent; it is why Settings > Privacy has the convenient (Google) side. Not touched since.
 - Bookmarks and Downloads lists are plain SQLite on the phone, no sync anywhere.
 
 ## 10. Lessons already paid for
@@ -145,10 +147,17 @@ NOT verified on a phone: everything since 0.1.19. Especially: that uBlock Origin
 - Read GeckoView signatures from the shipped APK with `tools/dexapi.py` before writing code against them; most builds in this session compiled first time that way.
 - Kotlin pitfalls seen: a `when` used as the last statement of a Unit lambda still needs `else -> {}` to be safe; `Array<out String>` overrides of Java `String[]`; local `fun`s inside composables work; `lateinit` locals are fine; prefer named arguments with trailing lambdas for `Ask(...)`.
 - Compose + accessibility: add `Modifier.semantics { contentDescription = "..." }` to icon-only buttons (helps tests and TalkBack).
+- Background jobs in the sandbox: use `(setsid nohup cmd > log 2>&1 < /dev/null &)`. A plain `nohup cmd &` died when the bash call ended. `gate-and-go.sh` can also end without printing the result: poll the GitHub runs API and use `tools/ci/read.sh <runid>`.
+- kotlinc is a symlink in /usr/local/bin; the stdlib is at /opt/kt/kotlinc/lib/kotlin-stdlib.jar (PatchRealTest's header says /opt/kt/lib, which is wrong). `run-engine-tests.sh` resolves it with readlink -f.
+- `dexapi.py` needs the shipped APK: `curl -sL -o /tmp/Sheer.apk https://github.com/KillswitchYT/sheer-browser/releases/download/latest/Sheer.apk` (98 MB, run it detached, about 40 s).
+- Engine API surprises: `GeckoSession.sessionTranslation` is nullable in Kotlin; `InputStream.readNBytes` does not exist below Android 13 (use a loop); GeckoWebExecutor.fetch is called on the main thread (`Net.fetch` posts there and waits on a latch).
+- The smoke job's emulator build step flaked again (v0.1.38): rerun only the failed job once before investigating.
+- `node` is installed: syntax-check extension JS with `node -e "new Function(require('fs').readFileSync('f.js','utf8'))"`. Extension manifests are checked with python json.
 - GPL: uBlock Origin is bundled unmodified (translations and signature folder removed). Mention in README is done; keep its `LICENSE.txt` in the folder.
 
 ## 11. Suggested next steps (ask the user which first; they usually say "go")
-1. Get their test results on 0.1.34 (quick menu, swipe-down hide, Downloads tab, extensions list, AMO install, page-crashed fix) and the uBlock status; fix what they report.
+1. Get their test results on 0.1.38 and fix what they report: Download media (does the hidden finder extension start, do `SheerMedia` log lines and the pill show up, direct file, HLS with quality choice, MP4 merge or .ts fallback, naming), progress rows and cancel, Settings > Privacy (Private/Convenient/Advanced), Translate in both modes, and still the older unverified items (uBlock really blocking, quick menu, swipe-down hide, AMO install, page-crashed fix).
+1b. Offered to the owner, not started: a floating IDM-style download button on the page when media is found, multi-connection (split range) downloads for plain files, DASH (.mpd) support, a progress ring on the bottom-bar Downloads icon. Ask which.
 2. Scrolling lag: ask for fresh Smoothness numbers (with the breakdown lines) and the Compiled code readout; then decide between the plain-host GeckoView test screen and the PixelCopy hybrid. Keep refraction.
 3. Privacy audit and an honest list of what Sheer connects to (also covers the new add-on site traffic).
 4. Download manager leftovers (pause/resume, notification, a progress ring on the bottom-bar Downloads icon), remembering permission answers, HTTP auth prompt. Progress rows and cancel are done.

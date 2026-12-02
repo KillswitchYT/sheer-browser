@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import com.killswitch.sheer.ui.Ask
+import com.killswitch.sheer.ui.Choice
 import com.killswitch.sheer.ui.PageAsks
 import com.killswitch.sheer.ui.sizeLabel
 import org.mozilla.geckoview.GeckoResult
@@ -25,7 +26,7 @@ object Downloads {
     /** Where extra connections can ask for pieces of a file, and how big the whole file is. */
     class Fast(val url: String, val referer: String?, val total: Long)
 
-    private const val CONNECTIONS = 8
+    internal const val CONNECTIONS = 8
 
     /** A link or button on a page that sends a file. Asks first (unless switched off), because the site already started sending. */
     fun save(browser: Browser, app: Context, response: WebResponse, referer: String? = null) {
@@ -49,18 +50,74 @@ object Downloads {
             return
         }
         val what = (if (size > 0) sizeLabel(size) + " from " else "From ") + source
+        val close = { Thread { runCatching { body.close() } }.start() }
+        // Cutting into parts needs a size to cut, a site that takes ranges, and Android 10+ for the folder it saves into.
+        if (Build.VERSION.SDK_INT < 29 || size <= PartPlan.GB || !canRange(response.headers, response.uri)) {
+            PageAsks.show(
+                Ask("Download this file?", "$name\n$what", "Download", "Cancel") { yes, _, _ ->
+                    if (yes) go() else close()
+                },
+            )
+            return
+        }
+        val earlier = PartsJobs.same(app, name, size)
+        val rows = ArrayList<Choice>()
+        if (earlier != null) rows.add(Choice("resume", "Continue the earlier download in parts (part ${earlier.hashes.size + 1} of ${earlier.count})"))
+        rows.add(Choice("whole", "Download as one file"))
+        rows.add(Choice("1", "Split into parts of 1 GB"))
+        rows.add(Choice("2", "Split into parts of 2 GB"))
+        rows.add(Choice("4", "Split into parts of 4 GB (fits a FAT32 USB drive)"))
+        rows.add(Choice("custom", "Split into parts of a size you pick"))
+        val split = { bytes: Long ->
+            close()
+            if (bytes >= size) {
+                browser.toast("That is the whole file, so it is not split")
+            } else {
+                val job = PartsJob(System.currentTimeMillis().toString(36), response.uri, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source)
+                PartsJobs.save(app, job)
+                browser.toast("Downloading in ${job.count} parts")
+                PartsDownload.start(browser, app, job)
+            }
+        }
         PageAsks.show(
-            Ask("Download this file?", "$name\n$what", "Download", "Cancel") { yes, _, _ ->
-                if (yes) go() else Thread { runCatching { body.close() } }.start()
+            Ask("Download this file?", "$name\n$what", no = "Cancel", choices = rows) { yes, _, picked ->
+                val pick = picked.firstOrNull()
+                when {
+                    !yes || pick == null -> close()
+                    pick == "whole" -> go()
+                    pick == "resume" && earlier != null -> {
+                        close()
+                        earlier.url = response.uri
+                        earlier.referer = referer
+                        PartsJobs.save(app, earlier)
+                        PartsDownload.start(browser, app, earlier)
+                    }
+                    pick == "custom" -> PageAsks.show(
+                        Ask("Size of each part", "In GB. Things like 1.5 or 500 MB work too.", "Split", "Cancel", input = "2") { ok, text, _ ->
+                            val bytes = PartPlan.parseSize(text) ?: 0L
+                            when {
+                                !ok -> close()
+                                bytes < PartPlan.MIN_PART -> {
+                                    browser.toast("Type a size of at least 100 MB, like 2 or 1.5")
+                                    close()
+                                }
+                                else -> split(bytes)
+                            }
+                        },
+                    )
+                    else -> split((pick.toLongOrNull() ?: 2L) * PartPlan.GB)
+                }
             },
         )
     }
 
+    private fun canRange(h: Map<String, String>?, url: String): Boolean =
+        (url.startsWith("http://") || url.startsWith("https://")) && header(h, "accept-ranges")?.contains("bytes", ignoreCase = true) == true
+
     /** Many connections only when the site announced the size, says it takes ranges, and the file is big enough to win from it. */
     internal fun fastFor(app: Context, h: Map<String, String>?, url: String, referer: String?, total: Long): Fast? {
         if (!Settings.fastDownloads(app) || total < Segmented.MIN_FILE) return null
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
-        if (header(h, "accept-ranges")?.contains("bytes", ignoreCase = true) != true) return null
+        if (!canRange(h, url)) return null
         return Fast(url, referer, total)
     }
 

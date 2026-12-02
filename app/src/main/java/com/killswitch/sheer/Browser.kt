@@ -1,6 +1,7 @@
 package com.killswitch.sheer
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -77,6 +78,9 @@ class Browser(private val app: Context) {
 
     /** Set by the activity: asks Android for runtime permissions (camera, microphone, location) and says whether they were all given. */
     var askAndroid: ((List<String>, (Boolean) -> Unit) -> Unit)? = null
+
+    /** Opens Android's folder picker (it is how a USB drive is reached). Calls back with the folder, or null when nothing was picked. */
+    var folderPicker: (((Uri?) -> Unit) -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
 

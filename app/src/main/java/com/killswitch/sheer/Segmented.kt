@@ -29,6 +29,8 @@ class Segmented(
     private val cancelled: () -> Boolean,
     /** Every stream opened here is handed over, so cancelling can close it and wake a read that waits on a slow site. */
     private val track: (Closeable) -> Unit,
+    /** Where this file starts inside what the site serves: 0 for a whole file, the part's start for one part of a bigger one. */
+    private val origin: Long = 0L,
 ) {
     companion object {
         const val PIECE = 4L shl 20
@@ -62,6 +64,8 @@ class Segmented(
     @Volatile private var aborted = false
 
     private fun stopped() = aborted || noRanges || cancelled()
+
+    private fun ask(from: Long, to: Long) = open(origin + from, origin + to)
 
     fun run(first: InputStream) {
         val helpers = List(maxOf(connections - 1, 0)) { Thread { helper() }.apply { isDaemon = true } }
@@ -113,9 +117,9 @@ class Segmented(
 
     /** Continues the first connection from [from] after it dropped. Null when the site will not do that. */
     private fun reopen(from: Long): InputStream? = try {
-        val a = open(from, total - 1)
+        val a = ask(from, total - 1)
         val b = a.body
-        if (a.status == 206 && b != null && startsAt(a.contentRange, from)) {
+        if (a.status == 206 && b != null && startsAt(a.contentRange, origin + from)) {
             track(b)
             b
         } else {
@@ -160,9 +164,9 @@ class Segmented(
             if (p.tries >= MAX_TRIES) break
             val from = p.start + p.got
             try {
-                val a = open(from, p.end)
+                val a = ask(from, p.end)
                 val body = a.body
-                if (a.status != 206 || body == null || !startsAt(a.contentRange, from)) {
+                if (a.status != 206 || body == null || !startsAt(a.contentRange, origin + from)) {
                     body?.close()
                     // A site that answers a range with the whole file (or something else) will not do pieces at all.
                     if (a.status == 200 || a.status == 206) noRanges = true

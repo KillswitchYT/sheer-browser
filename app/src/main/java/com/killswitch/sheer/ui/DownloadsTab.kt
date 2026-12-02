@@ -46,6 +46,11 @@ import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.DownloadLog
 import com.killswitch.sheer.Transfer
+import com.killswitch.sheer.PartPlan
+import com.killswitch.sheer.PartsDownload
+import com.killswitch.sheer.PartsJob
+import com.killswitch.sheer.PartsJobs
+import com.killswitch.sheer.PartsMerge
 import com.killswitch.sheer.Transfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,6 +114,36 @@ private fun etaLabel(secs: Long): String = when {
 }
 
 /** A download in progress: name, a bar that fills as bytes arrive, how much and how fast, and a cross to stop it. */
+/** A download in parts that stopped (cancelled, link expired, app closed). Resume carries on from the part it was on. */
+@Composable
+private fun PartsRow(j: PartsJob, modifier: Modifier, onResume: () -> Unit, onRemove: () -> Unit) {
+    val done = j.hashes.size
+    var saved = 0L
+    for (i in 0 until done) saved += PartPlan.length(i, j.total, j.partSize)
+    Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.Download, Aura.AccentText, Modifier.size(26.dp))
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(j.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                ProgressLine(saved.toFloat() / j.total)
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    "Paused at part ${done + 1} of ${j.count}  \u2022  ${sizeLabel(saved)} of ${sizeLabel(j.total)}",
+                    style = ts(13f, Aura.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(Modifier.semantics { contentDescription = "Resume" }.pressable { onResume() }.padding(horizontal = 12.dp, vertical = 14.dp)) {
+            BasicText("Resume", style = ts(14f, Aura.AccentText, FontWeight.Bold))
+        }
+        Box(Modifier.semantics { contentDescription = "Forget this download" }.pressable { onRemove() }.padding(14.dp)) {
+            Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp))
+        }
+    }
+}
+
 @Composable
 private fun TransferRow(t: Transfer, modifier: Modifier) {
     val failed = t.state == 1
@@ -147,7 +182,7 @@ private fun TransferRow(t: Transfer, modifier: Modifier) {
                     ProgressLine(fraction)
                     Spacer(Modifier.height(6.dp))
                 }
-                BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!finished) {
@@ -168,6 +203,9 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
     var rows by remember { mutableStateOf<List<DownloadLog.Item>?>(null) }
     val version = DownloadLog.version
     LaunchedEffect(query, kind, version) { rows = withContext(Dispatchers.IO) { DownloadLog.query(ctx, query.trim(), kind, 400) } }
+    var unfinished by remember { mutableStateOf<List<PartsJob>>(emptyList()) }
+    val jobVersion = PartsJobs.version
+    LaunchedEffect(jobVersion) { unfinished = withContext(Dispatchers.IO) { PartsJobs.stopped(ctx) } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item(key = "head") {
@@ -181,6 +219,10 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                         ) { BasicText(label, style = ts(14f, if (on) Aura.Text else Aura.Muted, FontWeight.Bold)) }
                     }
+                    Box(
+                        Modifier.background(Aura.overlay(.08f), RoundedCornerShape(50)).pressable { PartsMerge.begin(browser, ctx) }
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) { BasicText("Join parts", style = ts(14f, Aura.Text, FontWeight.Bold)) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -204,6 +246,9 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
         val live = Transfers.list
         if (query.isBlank() && kind == 0) {
             items(live, key = { "live-${it.id}" }) { t -> TransferRow(t, Modifier.animateItem()) }
+            items(unfinished, key = { "job-${it.id}" }) { j ->
+                PartsRow(j, Modifier.animateItem(), { PartsDownload.start(browser, ctx, j) }, { PartsJobs.remove(ctx, j.id) })
+            }
         }
         when {
             list == null -> item { Spacer(Modifier.height(40.dp)) }

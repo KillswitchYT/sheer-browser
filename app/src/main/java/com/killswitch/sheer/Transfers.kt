@@ -107,7 +107,10 @@ object Transfers {
 }
 
 /** Progress of one download that several connections feed at once. Safe to call from any thread. */
-class Meter(private val t: Transfer, private val total: Long) {
+class Meter(private val t: Transfer, private val total: Long, private val base: Long = 0L, label: String = "") {
+    /** What the row says while this runs ("Part 3 of 30"). */
+    @Volatile var label: String = label
+
     private val sum = AtomicLong()
     private val mark = AtomicLong(SystemClock.elapsedRealtime())
     @Volatile private var markBytes = 0L
@@ -121,6 +124,6 @@ class Meter(private val t: Transfer, private val total: Long) {
         val rate = (s - markBytes) * 1000 / (now - m)
         smooth = if (smooth == 0L) rate else (smooth * 6 + rate * 4) / 10
         markBytes = s
-        Transfers.progress(t, -1f, "", minOf(s, total), smooth)
+        Transfers.progress(t, -1f, label, base + minOf(s, total), smooth)
     }
 }

@@ -71,6 +71,13 @@ class MainActivity : ComponentActivity() {
             pickCb = cb
             try { pickLauncher.launch(i) } catch (e: Exception) { pickCb = null; cb(emptyList()) }
         }
+        browser.folderPicker = { cb ->
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            pickCb = { uris -> cb(uris.firstOrNull()) }
+            try { pickLauncher.launch(i) } catch (e: Exception) { pickCb = null; cb(null) }
+        }
         browser.askAndroid = { perms, cb ->
             val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isEmpty()) cb(true) else { permCb = cb; permLauncher.launch(missing.toTypedArray()) }

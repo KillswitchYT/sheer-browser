@@ -2,7 +2,13 @@ import com.killswitch.sheer.GoogleTranslate
 import com.killswitch.sheer.Hls
 import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
+import com.killswitch.sheer.JoinProblem
+import com.killswitch.sheer.Merger
+import com.killswitch.sheer.PartFile
+import com.killswitch.sheer.PartPlan
+import com.killswitch.sheer.PartsManifest
 import com.killswitch.sheer.Patch
+import com.killswitch.sheer.Sha
 import com.killswitch.sheer.RangeAnswer
 import com.killswitch.sheer.Segmented
 import com.killswitch.sheer.UrlInput
@@ -88,6 +94,50 @@ fun segmentedRun(srv: RangeServer, connections: Int, cancelled: () -> Boolean = 
             val first = java.net.URL(srv.url).openConnection().getInputStream()
             val seg = Segmented(srv.data.size.toLong(), raf.channel, connections, openRange(srv.url), { }, cancelled, { })
             try { seg.run(first) } catch (e: java.io.IOException) { return null }
+        }
+        return f.readBytes()
+    } finally { f.delete() }
+}
+
+// ---- parts: a file cut into .001, .002 ... and joined again
+class Fixture(val data: ByteArray, val partSize: Long, val base: String = "big.zip") {
+    val dir: java.io.File = java.nio.file.Files.createTempDirectory("parts").toFile()
+    val m: PartsManifest
+    init {
+        val total = data.size.toLong()
+        val n = PartPlan.count(total, partSize)
+        val hashes = ArrayList<String>()
+        for (i in 0 until n) {
+            val from = (i * partSize).toInt()
+            val slice = data.copyOfRange(from, from + PartPlan.length(i, total, partSize).toInt())
+            java.io.File(dir, PartPlan.name(base, i, n)).writeBytes(slice)
+            hashes.add(Sha.hex(java.security.MessageDigest.getInstance("SHA-256").digest(slice)))
+        }
+        m = PartsManifest(base, total, partSize, hashes)
+    }
+    fun file(n: Int) = java.io.File(dir, PartPlan.name(base, n - 1, m.count))
+    fun parts(): List<PartFile> = (dir.listFiles() ?: emptyArray()).mapNotNull { f ->
+        PartPlan.split(f.name)?.let { (_, n) -> PartFile(f.name, n, f.length(), { f.inputStream() }, { f.delete() }) }
+    }.sortedBy { it.number }
+    fun slice(n: Int): ByteArray { val from = ((n - 1) * partSize).toInt(); return data.copyOfRange(from, from + PartPlan.length(n - 1, data.size.toLong(), partSize).toInt()) }
+}
+
+/** Joins into [out]; null when it worked, otherwise the message the person would read. */
+fun joinTo(out: java.io.File, parts: List<PartFile>, m: PartsManifest?, del: Boolean, safeAfter: Long = 1_500_000L, cancelled: () -> Boolean = { false }): String? = try {
+    java.io.RandomAccessFile(out, "rw").use { raf -> Merger.join(parts, m, raf.channel, del, { }, cancelled, { }, safeAfter) }
+    null
+} catch (e: java.io.IOException) { e.message ?: "?" }
+
+/** One slice of a bigger file through Segmented, the way a part is downloaded. */
+fun segmentedSlice(srv: RangeServer, origin: Long, len: Long): ByteArray? {
+    val f = java.io.File.createTempFile("slice", ".bin")
+    try {
+        java.io.RandomAccessFile(f, "rw").use { raf ->
+            val open = openRange(srv.url)
+            // a part's first request is retried like the real downloader does it
+            var first: java.io.InputStream? = null
+            for (attempt in 1..3) { first = open(origin, origin + len - 1).body; if (first != null) break }
+            try { Segmented(len, raf.channel, 8, open, { }, { false }, { }, origin).run(first!!) } catch (e: java.io.IOException) { return null }
         }
         return f.readBytes()
     } finally { f.delete() }
@@ -291,6 +341,116 @@ fun main() {
         val got = segmentedRun(srv, 8) { true }
         check("cancelling throws instead of saving a half file", got == null)
         srv.stop()
+    }
+
+    section("parts: names, sizes, checklist")
+    check("part names have three digits", PartPlan.name("big.zip", 0, 8) == "big.zip.001" && PartPlan.name("big.zip", 29, 30) == "big.zip.030")
+    check("over 999 parts get four digits", PartPlan.name("x", 998, 1200) == "x.0999")
+    check("a part name is read back", PartPlan.split("a.zip.007") == ("a.zip" to 7) && PartPlan.split("a.zip") == null && PartPlan.split("a.7z.12") == null)
+    check("60 GB in 2 GB parts is 30 parts", PartPlan.count(60_000_000_000L, 2_000_000_000L) == 30 && PartPlan.length(29, 60_000_000_000L, 2_000_000_000L) == 2_000_000_000L)
+    check("the last part is the rest", PartPlan.length(7, 7_300_000L, 1_000_000L) == 300_000L && PartPlan.count(7_300_000L, 1_000_000L) == 8)
+    check("sizes typed by a person", PartPlan.parseSize("2") == 2_000_000_000L && PartPlan.parseSize("1.5") == 1_500_000_000L &&
+        PartPlan.parseSize("1,5 gb") == 1_500_000_000L && PartPlan.parseSize("1500 MB") == 1_500_000_000L && PartPlan.parseSize("500m") == 500_000_000L)
+    check("not a size", PartPlan.parseSize("abc") == null && PartPlan.parseSize("0") == null && PartPlan.parseSize("") == null && PartPlan.parseSize("-2") == null)
+    check("never more than 9999 parts, never under 100 MB", PartPlan.smallest(60_000_000_000L) == 100_000_000L && PartPlan.count(2_000_000_000_000L, PartPlan.smallest(2_000_000_000_000L)) <= 9999)
+    run {
+        val raw = ByteArray(7_300_000).also { java.util.Random(3).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val back = PartsManifest.parse(fx.m.text())
+        check("the checklist reads back the same", back != null && back.name == "big.zip" && back.total == 7_300_000L && back.partSize == 1_000_000L && back.hashes == fx.m.hashes)
+        check("garbage is not a checklist", PartsManifest.parse("hello") == null && PartsManifest.parse(fx.m.text().lines().dropLast(3).joinToString("\n")) == null)
+        fx.dir.deleteRecursively()
+    }
+
+    section("parts: joining")
+    run {
+        val raw = ByteArray(7_300_000).also { java.util.Random(3).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        check("join with the checklist gives the same file", joinTo(out, fx.parts(), fx.m, false) == null && out.readBytes().contentEquals(raw))
+        check("joining without deleting keeps the parts", fx.parts().size == 8)
+        check("join without a checklist gives the same file", joinTo(out, fx.parts(), null, false) == null && out.readBytes().contentEquals(raw))
+        check("deleting parts needs the checklist", joinTo(out, fx.parts(), null, true)?.contains("checklist") == true)
+        check("delete as you go: same file and no parts left", joinTo(out, fx.parts(), fx.m, true) == null && out.readBytes().contentEquals(raw) && fx.parts().isEmpty())
+        fx.dir.deleteRecursively(); out.delete()
+    }
+    run {
+        // a part that got damaged on the way to the USB drive
+        val raw = ByteArray(7_300_000).also { java.util.Random(4).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        val bad4 = fx.file(4).readBytes().also { it[500_000] = (it[500_000] + 1).toByte() }
+        fx.file(4).writeBytes(bad4)
+        val msg = joinTo(out, fx.parts(), fx.m, true)
+        check("a damaged part is named and refused", msg != null && msg.contains("big.zip.004") && msg.contains("damaged"))
+        check("parts before it are deleted, it and the rest stay", fx.parts().map { it.number } == listOf(4, 5, 6, 7, 8))
+        check("the half part is cut off the output", out.length() == 3_000_000L)
+        fx.file(4).writeBytes(fx.slice(4))
+        check("copying the part again lets the join continue and finish", joinTo(out, fx.parts(), fx.m, true) == null && out.readBytes().contentEquals(raw) && fx.parts().isEmpty())
+        fx.dir.deleteRecursively(); out.delete()
+    }
+    run {
+        // FAT32 guard: with the real 4 GiB limit nothing is deleted before the end of a small file
+        val raw = ByteArray(7_300_000).also { java.util.Random(11).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        fx.file(4).writeBytes(fx.slice(4).also { it[10] = (it[10] + 1).toByte() })
+        joinTo(out, fx.parts(), fx.m, true, Merger.FAT32_LIMIT)
+        check("before the file passes 4 GiB no part is deleted, even with delete as you go", fx.parts().size == 8)
+        fx.file(4).writeBytes(fx.slice(4))
+        check("a small file is deleted at the very end, once it is whole and checked", joinTo(out, fx.parts(), fx.m, true, Merger.FAT32_LIMIT) == null && out.readBytes().contentEquals(raw) && fx.parts().isEmpty())
+        fx.dir.deleteRecursively(); out.delete()
+    }
+    run {
+        val raw = ByteArray(7_300_000).also { java.util.Random(5).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        fx.file(5).delete()
+        check("a missing part is named", joinTo(out, fx.parts(), fx.m, false)?.contains("big.zip.005") == true)
+        fx.file(8).delete()
+        check("a missing last part is named", joinTo(out, fx.parts(), fx.m, false)?.let { it.contains("missing") } == true)
+        val fy = Fixture(raw, 1_000_000)
+        java.io.RandomAccessFile(fy.file(3), "rw").use { it.setLength(700_000) }
+        check("a short part is refused", joinTo(out, fy.parts(), fy.m, false)?.contains("wrong size") == true)
+        fy.file(1).delete()
+        check("without a checklist a missing first part is named", joinTo(out, fy.parts(), null, false)?.contains("001") == true)
+        check("no parts at all", joinTo(out, emptyList(), null, false)?.contains("No parts") == true)
+        fx.dir.deleteRecursively(); fy.dir.deleteRecursively(); out.delete()
+    }
+    run {
+        val raw = ByteArray(7_300_000).also { java.util.Random(6).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val msg = joinTo(out, fx.parts(), fx.m, false, cancelled = { calls.incrementAndGet() > 8 })
+        check("cancelling stops the join", msg == "cancelled")
+        check("a cancelled join leaves whole parts only", out.length() % 1_000_000L == 0L && out.length() < 7_300_000L)
+        check("running it again from scratch works", joinTo(out, fx.parts(), fx.m, false) == null && out.readBytes().contentEquals(raw))
+        fx.dir.deleteRecursively(); out.delete()
+    }
+    run {
+        // a join with delete-as-you-go that was cancelled, then run again: the parts that are left continue where it stopped
+        val raw = ByteArray(7_300_000).also { java.util.Random(8).nextBytes(it) }
+        val fx = Fixture(raw, 1_000_000)
+        val out = java.io.File.createTempFile("joined", ".bin")
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        joinTo(out, fx.parts(), fx.m, true, cancelled = { calls.incrementAndGet() > 8 })
+        val left = fx.parts().size
+        check("a stopped delete-as-you-go join kept the rest", left in 1..7)
+        check("running it again finishes the same file", joinTo(out, fx.parts(), fx.m, true) == null && out.readBytes().contentEquals(raw) && fx.parts().isEmpty())
+        fx.dir.deleteRecursively(); out.delete()
+    }
+
+    section("parts: one part of a big file over several connections")
+    run {
+        val srv = RangeServer(big, "ok")
+        val got = segmentedSlice(srv, 6_000_000L, 9_000_000L)
+        check("a slice from the middle is exactly those bytes", got != null && got.contentEquals(big.copyOfRange(6_000_000, 15_000_000)))
+        srv.stop()
+        val srv2 = RangeServer(big, "flaky")
+        val got2 = segmentedSlice(srv2, 11_000_000L, 9_000_000L)
+        check("the last slice survives a flaky server", got2 != null && got2.contentEquals(big.copyOfRange(11_000_000, 20_000_000)))
+        srv2.stop()
     }
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")

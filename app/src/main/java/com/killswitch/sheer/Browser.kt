@@ -401,7 +401,7 @@ class Browser(private val app: Context) {
                 PageActions.contextMenu(this@Browser, t, element)
             }
             override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
-                Downloads.save(this@Browser, app, response)
+                Downloads.save(this@Browser, app, response, t.url)
             }
             override fun onCrash(session: GeckoSession) { stopped(t, "crashed", killed = false) }
             override fun onKill(session: GeckoSession) { stopped(t, "was killed", killed = true) }

@@ -50,5 +50,11 @@ object Settings {
     /** Test: ask Android to run Sheer at 60 Hz. Off by default. */
     fun cap60(c: Context) = int(c, "cap60", 0) == 1
 
+    /** Ask before a download that a page starts. On by default. */
+    fun askDownload(c: Context) = int(c, "askdl", 1) == 1
+
+    /** Fetch big files over several connections at once. On by default. */
+    fun fastDownloads(c: Context) = int(c, "fastdl", 1) == 1
+
     fun flag(c: Context, k: String, on: Boolean) = setInt(c, k, if (on) 1 else 0)
 }

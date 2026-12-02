@@ -75,7 +75,8 @@ object MediaDownload {
                 if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
                 val body = r.body ?: throw IOException("the site sent nothing")
                 Transfers.progress(transfer, -1f, "", 0, 0)
-                Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer)
+                val fast = Downloads.fastFor(app, r.headers, item.url, item.page.ifEmpty { pageUrl }, Downloads.length(r.headers))
+                Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer, fast)
             } catch (e: Exception) {
                 Log.w("SheerMedia", "file failed: ${e.message}")
                 Transfers.fail(transfer, e.message.orEmpty())

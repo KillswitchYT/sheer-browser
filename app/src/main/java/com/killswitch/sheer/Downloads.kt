@@ -5,30 +5,74 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import com.killswitch.sheer.ui.Ask
+import com.killswitch.sheer.ui.PageAsks
+import com.killswitch.sheer.ui.sizeLabel
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.io.InputStream
+import java.nio.channels.FileChannel
 import java.net.URLConnection
 import java.net.URLDecoder
 
 /** Saves what a page hands over as a file in the phone's Downloads folder. No download service and no notification; running downloads are listed in [Transfers]. */
 object Downloads {
-    /** A link or button on a page that sends a file. */
-    fun save(browser: Browser, app: Context, response: WebResponse) {
+    /** Where extra connections can ask for pieces of a file, and how big the whole file is. */
+    class Fast(val url: String, val referer: String?, val total: Long)
+
+    private const val CONNECTIONS = 8
+
+    /** A link or button on a page that sends a file. Asks first (unless switched off), because the site already started sending. */
+    fun save(browser: Browser, app: Context, response: WebResponse, referer: String? = null) {
         val body = response.body
         if (body == null) {
             browser.toast("Nothing to download")
             return
         }
         val name = fileName(response.headers, response.uri)
-        browser.toast("Downloading $name")
         val source = hostOf(response.uri)
-        val transfer = Transfers.start(name, source, length(response.headers))
-        Thread { write(browser, app, name, mimeType(response.headers, name), body, source, transfer) }.start()
+        val size = length(response.headers)
+        val mime = mimeType(response.headers, name)
+        val fast = fastFor(app, response.headers, response.uri, referer, size)
+        val go = {
+            browser.toast("Downloading $name")
+            val transfer = Transfers.start(name, source, size)
+            Thread { write(browser, app, name, mime, body, source, transfer, fast) }.start()
+        }
+        if (!Settings.askDownload(app)) {
+            go()
+            return
+        }
+        val what = (if (size > 0) sizeLabel(size) + " from " else "From ") + source
+        PageAsks.show(
+            Ask("Download this file?", "$name\n$what", "Download", "Cancel") { yes, _, _ ->
+                if (yes) go() else Thread { runCatching { body.close() } }.start()
+            },
+        )
+    }
+
+    /** Many connections only when the site announced the size, says it takes ranges, and the file is big enough to win from it. */
+    internal fun fastFor(app: Context, h: Map<String, String>?, url: String, referer: String?, total: Long): Fast? {
+        if (!Settings.fastDownloads(app) || total < Segmented.MIN_FILE) return null
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        if (header(h, "accept-ranges")?.contains("bytes", ignoreCase = true) != true) return null
+        return Fast(url, referer, total)
+    }
+
+    private fun fastCopy(app: Context, first: InputStream, ch: FileChannel, t: Transfer, f: Fast): Long {
+        t.open.add(first)
+        val meter = Meter(t, f.total)
+        val open = { from: Long, to: Long ->
+            val r = Net.fetch(app, f.url, f.referer, "bytes=$from-$to")
+            RangeAnswer(r.statusCode, header(r.headers, "content-range"), r.body)
+        }
+        Segmented(f.total, ch, CONNECTIONS, open, { meter.add(it) }, { t.cancelled }, { t.open.add(it) }).run(first)
+        return f.total
     }
 
     /** An image from the long-press menu: fetched with the engine's own network stack (same cookies), then saved. */
@@ -61,13 +105,13 @@ object Downloads {
     internal fun hostOf(u: String): String = runCatching { Uri.parse(u).host }.getOrNull().orEmpty().removePrefix("www.")
 
     /** The size the site announced, or -1. A compressed answer announces the compressed size, which says nothing about the file. */
-    private fun length(h: Map<String, String>?): Long {
+    internal fun length(h: Map<String, String>?): Long {
         val enc = header(h, "content-encoding")?.trim()?.lowercase().orEmpty()
         if (enc.isNotEmpty() && enc != "identity") return -1L
         return header(h, "content-length")?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
     }
 
-    internal fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer) {
+    internal fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer, fast: Fast? = null) {
         try {
             body.use { input ->
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -80,7 +124,13 @@ object Downloads {
                     val res = app.contentResolver
                     val uri = res.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no place to save")
                     try {
-                        val size = res.openOutputStream(uri)!!.use { out -> Transfers.pump(transfer, input, out) }
+                        val size = if (fast != null) {
+                            // Pieces arrive in any order, so this needs a file that can be written anywhere, not a stream.
+                            val pfd = res.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("no place to save")
+                            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { os -> fastCopy(app, input, os.channel, transfer, fast) }
+                        } else {
+                            res.openOutputStream(uri)!!.use { out -> Transfers.pump(transfer, input, out) }
+                        }
                         res.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
                         // The phone may have renamed it ("name (1).pdf") if there already was one.
                         val shown = res.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
@@ -94,7 +144,11 @@ object Downloads {
                     val dir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IllegalStateException("no folder")
                     val f = File(dir, name)
                     try {
-                        val size = f.outputStream().use { out -> Transfers.pump(transfer, input, out) }
+                        val size = if (fast != null) {
+                            java.io.RandomAccessFile(f, "rw").use { raf -> fastCopy(app, input, raf.channel, transfer, fast) }
+                        } else {
+                            f.outputStream().use { out -> Transfers.pump(transfer, input, out) }
+                        }
                         DownloadLog.add(app, name, mime, size, Uri.fromFile(f).toString(), source)
                         Transfers.finish(transfer, size)
                     } catch (e: Exception) {

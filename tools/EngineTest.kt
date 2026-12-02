@@ -3,6 +3,8 @@ import com.killswitch.sheer.Hls
 import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.Patch
+import com.killswitch.sheer.RangeAnswer
+import com.killswitch.sheer.Segmented
 import com.killswitch.sheer.UrlInput
 import kotlin.system.exitProcess
 
@@ -21,6 +23,74 @@ fun writePatch(f: java.io.File, newSize: Long, ctrl: List<LongArray>, diff: Byte
     out.write("SHRP1".toByteArray(Charsets.ISO_8859_1)); out.write(le64(newSize))
     for (blk in listOf(c.toByteArray(), diff, extra)) { val z = deflate(blk); out.write(le64(blk.size.toLong())); out.write(le64(z.size.toLong())); out.write(z) }
     f.writeBytes(out.toByteArray())
+}
+
+// ---- segmented downloads: a local server that behaves (or misbehaves) like real hosts
+class RangeServer(val data: ByteArray, val mode: String) {
+    val ranged = java.util.concurrent.atomic.AtomicInteger()
+    val plain = java.util.concurrent.atomic.AtomicInteger()
+    val active = java.util.concurrent.atomic.AtomicInteger()
+    val peak = java.util.concurrent.atomic.AtomicInteger()
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    val url get() = "http://127.0.0.1:${server.address.port}/f.bin"
+
+    init {
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.createContext("/f.bin") { ex ->
+            val now = active.incrementAndGet()
+            peak.updateAndGet { maxOf(it, now) }
+            try {
+                val range = ex.requestHeaders.getFirst("Range")
+                var from = 0L; var to = data.size - 1L
+                if (range != null && mode != "norange") {
+                    ranged.incrementAndGet()
+                    val m = Regex("bytes=(\\d+)-(\\d+)").find(range)!!
+                    from = m.groupValues[1].toLong(); to = m.groupValues[2].toLong()
+                    if (mode == "deny") { ex.sendResponseHeaders(403, -1); return@createContext }
+                    if (mode == "flaky" && seen.merge(range, 1, Int::plus)!! <= 2) { ex.sendResponseHeaders(503, -1); return@createContext }
+                    ex.responseHeaders.add("Content-Range", "bytes $from-$to/${data.size}")
+                    ex.sendResponseHeaders(206, to - from + 1)
+                } else {
+                    if (range == null) plain.incrementAndGet()
+                    ex.sendResponseHeaders(200, data.size.toLong())
+                }
+                val cut = if (mode == "drop" && range == null) 6L shl 20 else Long.MAX_VALUE
+                ex.responseBody.use { o ->
+                    var at = from
+                    while (at <= to && at - from < cut) {
+                        val n = minOf(65536L, to - at + 1, cut - (at - from)).toInt()
+                        o.write(data, at.toInt(), n); at += n
+                        Thread.sleep(4)   // about 16 MB/s per connection, so splitting has something to win
+                    }
+                }
+            } catch (e: Exception) {
+            } finally { active.decrementAndGet(); ex.close() }
+        }
+        server.start()
+    }
+    fun stop() = server.stop(0)
+}
+
+fun openRange(url: String): (Long, Long) -> RangeAnswer = { from, to ->
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 5000; c.readTimeout = 10000
+    c.setRequestProperty("Range", "bytes=$from-$to")
+    val st = c.responseCode
+    RangeAnswer(st, c.getHeaderField("Content-Range"), if (st in 200..299) c.inputStream else null)
+}
+
+/** Downloads [srv] with Segmented into a temp file; the result is the file's bytes, or null when it threw. */
+fun segmentedRun(srv: RangeServer, connections: Int, cancelled: () -> Boolean = { false }): ByteArray? {
+    val f = java.io.File.createTempFile("seg", ".bin")
+    try {
+        java.io.RandomAccessFile(f, "rw").use { raf ->
+            val first = java.net.URL(srv.url).openConnection().getInputStream()
+            val seg = Segmented(srv.data.size.toLong(), raf.channel, connections, openRange(srv.url), { }, cancelled, { })
+            try { seg.run(first) } catch (e: java.io.IOException) { return null }
+        }
+        return f.readBytes()
+    } finally { f.delete() }
 }
 
 var bad = 0
@@ -182,6 +252,46 @@ fun main() {
     ).all { (u, h) -> GoogleTranslate.original(u)!!.substringAfter("https://").substringBefore('/') == h })
     check("the translate parameters come off, the others stay", GoogleTranslate.original("https://ar-wikipedia-org.translate.goog/w?id=5&$tail#x") == "https://ar.wikipedia.org/w?id=5#x")
     check("language codes", GoogleTranslate.code("zh") == "zh-CN" && GoogleTranslate.code("zh-Hant-TW") == "zh-TW" && GoogleTranslate.code("pt-BR") == "pt" && GoogleTranslate.code("nb") == "no" && GoogleTranslate.code("en") == "en")
+
+    section("segmented downloads")
+    val big = ByteArray(20_000_000).also { java.util.Random(7).nextBytes(it) }
+    for ((mode, label) in listOf("ok" to "a normal server", "norange" to "a server that ignores Range", "flaky" to "a server that fails each piece twice",
+        "deny" to "a server that refuses extra connections", "drop" to "a first connection that drops at 6 MB")) {
+        val srv = RangeServer(big, mode)
+        val t0 = System.nanoTime()
+        val got = segmentedRun(srv, 8)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        check("$label: the file is identical", got != null && got.contentEquals(big))
+        if (mode == "ok") {
+            check("normal server: pieces came over several connections at once (peak ${srv.peak.get()}, ${srv.ranged.get()} ranged, $ms ms)", srv.peak.get() >= 4 && srv.ranged.get() >= 4)
+            check("normal server: the first connection did its share", srv.plain.get() == 1)
+        }
+        if (mode == "norange") check("ignoring Range: nothing breaks and it ends alone", srv.plain.get() == 1)
+        if (mode == "drop") check("a dropped first connection is reopened and finished", srv.ranged.get() >= 1)
+        srv.stop()
+    }
+    run {
+        val srv = RangeServer(big, "ok")
+        val t0 = System.nanoTime(); val one = segmentedRun(srv, 1); val oneMs = (System.nanoTime() - t0) / 1_000_000
+        val t1 = System.nanoTime(); val many = segmentedRun(srv, 8); val manyMs = (System.nanoTime() - t1) / 1_000_000
+        println("  info 20 MB on a server capped per connection: 1 connection $oneMs ms, 8 connections $manyMs ms")
+        check("one connection is identical", one != null && one.contentEquals(big))
+        check("8 connections beat 1 on a per-connection-capped server ($oneMs ms vs $manyMs ms)", many != null && manyMs * 2 < oneMs)
+        srv.stop()
+    }
+    run {
+        val small = ByteArray(3_000_000).also { java.util.Random(9).nextBytes(it) }
+        val srv = RangeServer(small, "ok")
+        val got = segmentedRun(srv, 8)
+        check("a small file is identical", got != null && got.contentEquals(small))
+        srv.stop()
+    }
+    run {
+        val srv = RangeServer(big, "ok")
+        val got = segmentedRun(srv, 8) { true }
+        check("cancelling throws instead of saving a half file", got == null)
+        srv.stop()
+    }
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)

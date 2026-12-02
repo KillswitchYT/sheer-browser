@@ -105,3 +105,22 @@ object Transfers {
         return sum
     }
 }
+
+/** Progress of one download that several connections feed at once. Safe to call from any thread. */
+class Meter(private val t: Transfer, private val total: Long) {
+    private val sum = AtomicLong()
+    private val mark = AtomicLong(SystemClock.elapsedRealtime())
+    @Volatile private var markBytes = 0L
+    @Volatile private var smooth = 0L
+
+    fun add(n: Long) {
+        val s = sum.addAndGet(n)
+        val now = SystemClock.elapsedRealtime()
+        val m = mark.get()
+        if (now - m < 250 || !mark.compareAndSet(m, now)) return
+        val rate = (s - markBytes) * 1000 / (now - m)
+        smooth = if (smooth == 0L) rate else (smooth * 6 + rate * 4) / 10
+        markBytes = s
+        Transfers.progress(t, -1f, "", minOf(s, total), smooth)
+    }
+}

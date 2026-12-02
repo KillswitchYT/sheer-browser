@@ -238,6 +238,8 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var skipHid by remember { mutableStateOf(UiPrefs.skipHidden) }
     var testHide by remember { mutableStateOf(UiPrefs.testHide) }
     var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
+    var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
+    var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -279,6 +281,17 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 ToggleRow("Test: run at 60 Hz", "Asks Android for 60 Hz. Some phones ignore it, Smoothness shows what ran.", cap60, false) {
                     cap60 = it; Settings.flag(ctx, "cap60", it); UiPrefs.cap60 = it
                     (ctx as? android.app.Activity)?.let { a -> applyRefreshCap(a, it) }
+                }
+            }
+        }
+
+        item {
+            Section(3, seen, "Downloads", "Files a page sends you. They land in the Downloads folder.") {
+                ToggleRow("Ask before downloading", "Shows the file name, size and site first. Cancel stops it before anything is saved.", askDl, false) {
+                    askDl = it; Settings.flag(ctx, "askdl", it)
+                }
+                ToggleRow("Fast downloads", "Big files come over 8 connections at once. Sites that refuse it fall back to one. Applies to the next download.", fastDl, false) {
+                    fastDl = it; Settings.flag(ctx, "fastdl", it)
                 }
             }
         }

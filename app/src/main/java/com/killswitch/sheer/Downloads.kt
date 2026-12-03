@@ -61,54 +61,89 @@ object Downloads {
             return
         }
         val earlier = PartsJobs.same(app, name, size)
-        val rows = ArrayList<Choice>()
-        if (earlier != null) rows.add(Choice("resume", "Continue the earlier download in parts (part ${earlier.hashes.size + 1} of ${earlier.count})"))
-        rows.add(Choice("whole", "Download as one file"))
-        rows.add(Choice("1", "Split into parts of 1 GB"))
-        rows.add(Choice("2", "Split into parts of 2 GB"))
-        rows.add(Choice("4", "Split into parts of 4 GB (fits a FAT32 USB drive)"))
-        rows.add(Choice("custom", "Split into parts of a size you pick"))
-        val split = { bytes: Long ->
-            close()
-            if (bytes >= size) {
-                browser.toast("That is the whole file, so it is not split")
-            } else {
-                val job = PartsJob(System.currentTimeMillis().toString(36), response.uri, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source)
-                PartsJobs.save(app, job)
-                browser.toast("Downloading in ${job.count} parts")
-                PartsDownload.start(browser, app, job)
-            }
+        val rows = arrayListOf(Choice("whole", "Download"), Choice("parts", "Download as parts"))
+        if (earlier != null) {
+            rows.add(Choice("resume", "Continue the earlier parts download (${earlier.parts.count { it.done }} of ${earlier.count} parts done)"))
         }
         PageAsks.show(
             Ask("Download this file?", "$name\n$what", no = "Cancel", choices = rows) { yes, _, picked ->
-                val pick = picked.firstOrNull()
-                when {
-                    !yes || pick == null -> close()
-                    pick == "whole" -> go()
-                    pick == "resume" && earlier != null -> {
+                when (if (yes) picked.firstOrNull() else null) {
+                    "whole" -> go()
+                    // The parts are fetched with new Range requests, so the stream the page opened is not needed.
+                    "parts" -> {
                         close()
-                        earlier.url = response.uri
-                        earlier.referer = referer
-                        PartsJobs.save(app, earlier)
-                        PartsDownload.start(browser, app, earlier)
+                        askPartSize(browser, app, response.uri, referer, name, mime, size, source)
                     }
-                    pick == "custom" -> PageAsks.show(
-                        Ask("Size of each part", "In GB. Things like 1.5 or 500 MB work too.", "Split", "Cancel", input = "2") { ok, text, _ ->
-                            val bytes = PartPlan.parseSize(text) ?: 0L
-                            when {
-                                !ok -> close()
-                                bytes < PartPlan.MIN_PART -> {
-                                    browser.toast("Type a size of at least 100 MB, like 2 or 1.5")
-                                    close()
-                                }
-                                else -> split(bytes)
-                            }
-                        },
-                    )
-                    else -> split((pick.toLongOrNull() ?: 2L) * PartPlan.GB)
+                    "resume" -> {
+                        close()
+                        if (earlier != null) {
+                            earlier.url = response.uri
+                            earlier.referer = referer
+                            PartsJobs.save(app, earlier)
+                            PartsRunner.resumeAll(browser, app, earlier)
+                        }
+                    }
+                    else -> close()
                 }
             },
         )
+    }
+
+    private fun askPartSize(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String) {
+        val rows = ArrayList<Choice>()
+        for (gb in listOf(1L, 2L, 4L)) {
+            val bytes = gb * PartPlan.GB
+            if (bytes >= size) continue
+            rows.add(Choice(gb.toString(), "$gb GB  \u2022  ${PartPlan.count(size, bytes)} parts" + if (gb == 4L) "  (fits a FAT32 USB drive)" else ""))
+        }
+        rows.add(Choice("custom", "Custom size"))
+        PageAsks.show(
+            Ask("Split into parts", "$name\n${sizeLabel(size)}. How big should each part be?", no = "Cancel", choices = rows) { yes, _, picked ->
+                val pick = if (yes) picked.firstOrNull() else null
+                when {
+                    pick == null -> {}
+                    pick == "custom" -> askCustom(browser, app, url, referer, name, mime, size, source, "", "GB")
+                    else -> startParts(browser, app, url, referer, name, mime, size, source, (pick.toLongOrNull() ?: 2L) * PartPlan.GB)
+                }
+            },
+        )
+    }
+
+    private fun askCustom(
+        browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String,
+        typed: String, unit: String,
+    ) {
+        PageAsks.show(
+            Ask("Custom part size", "Type a number and pick a unit.", "Split", "Cancel", input = typed, units = listOf("MB", "GB"), unit = unit) { ok, text, picked ->
+                if (ok) {
+                    val u = picked.firstOrNull() ?: "GB"
+                    val bytes = PartPlan.bytes(text, u)
+                    val again = { askCustom(browser, app, url, referer, name, mime, size, source, text, u) }
+                    when {
+                        bytes == null -> {
+                            browser.toast("Type a number first")
+                            again()
+                        }
+                        bytes < PartPlan.MIN_PART -> {
+                            browser.toast("Parts must be at least 100 MB")
+                            again()
+                        }
+                        bytes >= size -> {
+                            browser.toast("That is as big as the whole file. Pick something smaller")
+                            again()
+                        }
+                        else -> startParts(browser, app, url, referer, name, mime, size, source, bytes)
+                    }
+                }
+            },
+        )
+    }
+
+    private fun startParts(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, bytes: Long) {
+        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source)
+        PartsJobs.add(app, job)
+        browser.toast("Downloading ${job.count} parts")
+        PartsRunner.resumeAll(browser, app, job)
     }
 
     private fun canRange(h: Map<String, String>?, url: String): Boolean =

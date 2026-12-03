@@ -1,14 +1,56 @@
 package com.killswitch.sheer
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.Closeable
 import java.io.File
+import java.util.BitSet
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** A big download that is being saved as numbered parts. */
+/** One part of a download in parts. It is its own item: it has its own progress, pause and resume. */
+class PartRun(val job: PartsJob, val index: Int) {
+    companion object {
+        const val IDLE = 0
+        const val WAITING = 1
+        const val RUNNING = 2
+        const val CHECKING = 3
+        const val PAUSING = 4
+        const val FAILED = 5
+    }
+
+    val length: Long = PartPlan.length(index, job.total, job.partSize)
+    val name: String get() = PartPlan.name(job.name, index, job.count)
+
+    // Saved in the job file.
+    /** The chunks that are finished. */
+    val chunks = BitSet()
+    /** SHA-256 once the whole part is finished and checked. A part with a hash is done. */
+    var hash by mutableStateOf<String?>(null)
+    /** The half-written file in Downloads (hidden until the part is done). */
+    var uri: String? = null
+    /** Stopped by the person (or by a restart): it does not start on its own. */
+    var paused by mutableStateOf(false)
+
+    // What is going on right now.
+    var phase by mutableIntStateOf(IDLE)
+    var bytes by mutableLongStateOf(0L)
+    var speed by mutableLongStateOf(0L)
+    /** Why it failed. */
+    var note by mutableStateOf("")
+    @Volatile var stop = false
+    val open = CopyOnWriteArrayList<Closeable>()
+    val active = AtomicBoolean(false)
+
+    val done: Boolean get() = hash != null
+}
+
+/** A big file being saved as numbered parts. */
 class PartsJob(
     val id: String,
     var url: String,
@@ -19,40 +61,79 @@ class PartsJob(
     val partSize: Long,
     val source: String,
 ) {
-    /** SHA-256 of every finished part, in order. Its size is how many parts are done. */
-    val hashes = ArrayList<String>()
-    val count: Int get() = PartPlan.count(total, partSize)
+    val count: Int = PartPlan.count(total, partSize)
+    val parts: List<PartRun> = List(count) { PartRun(this, it) }
+
+    /** Thrown away (or finished): nothing may save it again. */
+    @Volatile var removed = false
+
+    /** The person paused something, so finishing one part does not start the next on its own. */
+    @Volatile var halted = false
+
+    val finished: Boolean get() = parts.all { it.done }
 }
 
-/** The parts downloads, kept in small files so an app that was killed (or a link that expired) can carry on from the part it was on. */
+/** Every parts download, kept in small files so a killed app, a cancelled part or an expired link can carry on where it stopped. */
 object PartsJobs {
-    private val main = Handler(Looper.getMainLooper())
-    private val running = java.util.Collections.synchronizedSet(HashSet<String>())
-
-    /** Goes up after every change, so the Downloads tab knows to read the list again. */
-    var version by mutableIntStateOf(0)
-        private set
-
-    fun changed() { main.post { version++ } }
+    val jobs = mutableStateListOf<PartsJob>()
+    private var loaded = false
+    private val io = Any()
 
     private fun dir(c: Context) = File(c.filesDir, "partjobs").also { it.mkdirs() }
 
-    fun save(c: Context, j: PartsJob) {
-        val text = buildString {
-            append("id=").append(j.id).append('\n')
-            append("url=").append(j.url).append('\n')
-            append("referer=").append(j.referer ?: "").append('\n')
-            append("name=").append(j.name).append('\n')
-            append("mime=").append(j.mime).append('\n')
-            append("total=").append(j.total).append('\n')
-            append("part=").append(j.partSize).append('\n')
-            append("source=").append(j.source).append('\n')
-            append("hashes=").append(j.hashes.joinToString(",")).append('\n')
+    @Synchronized
+    fun ensureLoaded(c: Context) {
+        if (loaded) return
+        loaded = true
+        val found = (dir(c).listFiles { f -> f.name.endsWith(".job") } ?: emptyArray()).mapNotNull { read(it) }.sortedBy { it.id }
+        for (j in found) for (p in j.parts) {
+            // Nothing runs after a restart, so what was unfinished shows as paused until the person resumes it.
+            if (!p.done) p.paused = true
+            p.bytes = if (p.done) p.length else Chunked.bytesDone(p.chunks, p.length)
         }
-        val tmp = File(dir(c), j.id + ".tmp")
-        tmp.writeText(text)
-        tmp.renameTo(File(dir(c), j.id + ".job"))
-        changed()
+        jobs.addAll(found)
+    }
+
+    fun add(c: Context, j: PartsJob) {
+        ensureLoaded(c)
+        jobs.add(j)
+        save(c, j)
+    }
+
+    fun forget(c: Context, j: PartsJob) {
+        j.removed = true
+        jobs.remove(j)
+        File(dir(c), j.id + ".job").delete()
+    }
+
+    /** An unfinished download of the same file, so starting it again can continue it, even from a new link. */
+    fun same(c: Context, name: String, total: Long): PartsJob? {
+        ensureLoaded(c)
+        return jobs.firstOrNull { it.name == name && it.total == total && !it.finished && !it.removed }
+    }
+
+    fun save(c: Context, j: PartsJob) {
+        if (j.removed) return
+        synchronized(io) {
+            val text = buildString {
+                append("id=").append(j.id).append('\n')
+                append("url=").append(j.url).append('\n')
+                append("referer=").append(j.referer ?: "").append('\n')
+                append("name=").append(j.name).append('\n')
+                append("mime=").append(j.mime).append('\n')
+                append("total=").append(j.total).append('\n')
+                append("part=").append(j.partSize).append('\n')
+                append("source=").append(j.source).append('\n')
+                for (p in j.parts) {
+                    append("p").append(p.index).append('=').append(if (p.paused) 1 else 0).append('|')
+                    append(p.hash ?: "-").append('|').append(p.uri ?: "-").append('|')
+                    append(if (p.done) "" else BitsHex.hex(p.chunks)).append('\n')
+                }
+            }
+            val tmp = File(dir(c), j.id + ".tmp")
+            tmp.writeText(text)
+            tmp.renameTo(File(dir(c), j.id + ".job"))
+        }
     }
 
     private fun read(f: File): PartsJob? = try {
@@ -65,32 +146,19 @@ object PartsJobs {
             m["id"] ?: return null, m["url"] ?: return null, m["referer"]?.ifEmpty { null }, m["name"] ?: return null,
             m["mime"] ?: "application/octet-stream", m["total"]?.toLong() ?: return null, m["part"]?.toLong() ?: return null, m["source"] ?: "",
         )
-        m["hashes"]?.split(',')?.filter { it.length == 64 }?.let { j.hashes.addAll(it) }
+        // Jobs saved by 0.1.40 only listed the hashes of the finished parts.
+        m["hashes"]?.split(',')?.filter { it.length == 64 }?.forEachIndexed { i, h -> j.parts.getOrNull(i)?.hash = h }
+        for (p in j.parts) {
+            val v = m["p${p.index}"] ?: continue
+            val f4 = v.split('|', limit = 4)
+            if (f4.size < 4) continue
+            p.paused = f4[0] == "1"
+            p.hash = f4[1].takeIf { it.length == 64 }
+            p.uri = f4[2].takeIf { it != "-" }
+            if (!p.done) p.chunks.or(BitsHex.parse(f4[3]))
+        }
         j
     } catch (e: Exception) {
         null
-    }
-
-    fun all(c: Context): List<PartsJob> =
-        (dir(c).listFiles { f -> f.name.endsWith(".job") } ?: emptyArray()).mapNotNull { read(it) }.sortedBy { it.id }
-
-    /** The ones nothing is working on right now: stopped, cancelled or left by a killed app. */
-    fun stopped(c: Context): List<PartsJob> = all(c).filter { it.id !in running }
-
-    /** An unfinished download of the same file, so starting it again can continue it, even from a new link. */
-    fun same(c: Context, name: String, total: Long): PartsJob? =
-        stopped(c).firstOrNull { it.name == name && it.total == total && it.hashes.size < it.count }
-
-    fun remove(c: Context, id: String) {
-        File(dir(c), "$id.job").delete()
-        changed()
-    }
-
-    /** False when it is already running. */
-    fun mark(id: String): Boolean = running.add(id)
-
-    fun unmark(id: String) {
-        running.remove(id)
-        changed()
     }
 }

@@ -1,6 +1,10 @@
 package com.killswitch.sheer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -61,6 +65,10 @@ class Ask(
     /** Not null: rows to pick from. One pick answers straight away unless [multiple]. */
     val choices: List<Choice>? = null,
     val multiple: Boolean = false,
+    /** With [input]: these units sit at the right of the field as a dropdown. The chosen one comes back as the only picked id. */
+    val units: List<String>? = null,
+    /** Which unit starts selected. */
+    val unit: String? = null,
     val onAnswer: (yes: Boolean, text: String, picked: List<String>) -> Unit,
 )
 
@@ -86,6 +94,8 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
     val enter = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(ask.input ?: "") }
+    var unit by remember { mutableStateOf(ask.unit ?: ask.units?.firstOrNull() ?: "") }
+    var unitsOpen by remember { mutableStateOf(false) }
     val picked = remember {
         mutableStateListOf<String>().also { l ->
             if (ask.multiple) ask.choices?.forEach { if (it.selected && !it.header) l.add(it.id) }
@@ -107,7 +117,7 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
         }
         scope.launch {
             enter.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
-            ask.onAnswer(yes, text, if (one != null) listOf(one) else picked.toList())
+            ask.onAnswer(yes, text, if (one != null) listOf(one) else if (ask.units != null) listOf(unit) else picked.toList())
             PageAsks.finish(ask)
         }
     }
@@ -134,11 +144,42 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
             }
             if (ask.input != null) {
                 Spacer(Modifier.size(14.dp))
-                Box(Modifier.fillMaxWidth().background(Aura.overlay(.10f), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+                val units = ask.units
+                Row(
+                    Modifier.fillMaxWidth().background(Aura.overlay(.10f), RoundedCornerShape(16.dp))
+                        .padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = if (units != null) 6.dp else 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     BasicTextField(
-                        text, { text = it }, Modifier.fillMaxWidth(), singleLine = true, textStyle = ts(16f),
+                        text, { s -> text = if (units != null) s.filter { it.isDigit() || it == '.' || it == ',' } else s },
+                        Modifier.weight(1f).padding(vertical = 8.dp), singleLine = true, textStyle = ts(16f),
                         cursorBrush = SolidColor(Aura.Accent),
+                        keyboardOptions = if (units != null) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
                     )
+                    if (units != null) {
+                        Row(
+                            Modifier.background(Aura.overlay(if (unitsOpen) .24f else .14f), RoundedCornerShape(12.dp))
+                                .pressable { unitsOpen = !unitsOpen }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(unit, style = ts(16f, weight = FontWeight.Bold))
+                            Spacer(Modifier.size(8.dp))
+                            Icon(Ic.Chevron, Aura.Muted, Modifier.size(14.dp).rotate(if (unitsOpen) -90f else 90f))
+                        }
+                    }
+                }
+                if (units != null) {
+                    Column(Modifier.fillMaxWidth().animateContentSize()) {
+                        if (unitsOpen) {
+                            Column(Modifier.fillMaxWidth().padding(top = 6.dp).background(Aura.overlay(.10f), RoundedCornerShape(16.dp))) {
+                                units.forEach { u ->
+                                    Row(Modifier.fillMaxWidth().pressable { unit = u; unitsOpen = false }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        BasicText(u, style = ts(16f, if (u == unit) Aura.AccentText else Aura.Text, FontWeight.Bold))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             val rows = ask.choices

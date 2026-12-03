@@ -29,17 +29,30 @@ object PartPlan {
         return m.groupValues[1] to n
     }
 
-    /** "2", "1.5", "1500 MB", "2gb" to bytes. A bare number means gigabytes. Null when it is not a size. */
-    fun parseSize(text: String): Long? {
-        val m = Regex("^\\s*(\\d+(?:[.,]\\d+)?)\\s*(gb|g|mb|m)?\\s*$", RegexOption.IGNORE_CASE).matchEntire(text) ?: return null
-        val v = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-        val unit = m.groupValues[2].lowercase()
-        val bytes = if (unit == "mb" || unit == "m") v * 1_000_000 else v * GB
-        return bytes.toLong().takeIf { it > 0 }
+    /** A typed number and a unit ("MB" or "GB") to bytes. Null when it is not a number. */
+    fun bytes(number: String, unit: String): Long? {
+        val v = number.trim().replace(',', '.').toDoubleOrNull() ?: return null
+        val times = when (unit.uppercase()) {
+            "MB" -> 1_000_000.0
+            "GB" -> GB.toDouble()
+            else -> return null
+        }
+        return (v * times).toLong().takeIf { it > 0 }
     }
 
     /** The smallest part size that keeps a file at 9999 parts or fewer, and never under [MIN_PART]. */
     fun smallest(total: Long): Long = maxOf(MIN_PART, (total + 9998) / 9999)
+}
+
+/** A BitSet as text, for the job file. */
+object BitsHex {
+    fun hex(b: java.util.BitSet): String = synchronized(b) { b.toByteArray().joinToString("") { "%02x".format(it) } }
+
+    fun parse(s: String): java.util.BitSet = try {
+        java.util.BitSet.valueOf(ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() })
+    } catch (e: NumberFormatException) {
+        java.util.BitSet()
+    }
 }
 
 object Sha {

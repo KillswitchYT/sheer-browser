@@ -46,11 +46,11 @@ import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.DownloadLog
 import com.killswitch.sheer.Transfer
-import com.killswitch.sheer.PartPlan
-import com.killswitch.sheer.PartsDownload
+import com.killswitch.sheer.PartRun
 import com.killswitch.sheer.PartsJob
 import com.killswitch.sheer.PartsJobs
 import com.killswitch.sheer.PartsMerge
+import com.killswitch.sheer.PartsRunner
 import com.killswitch.sheer.Transfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,10 +58,10 @@ import java.util.Calendar
 import java.util.Locale
 
 internal fun sizeLabel(b: Long): String = when {
-    b < 1024L -> "$b B"
-    b < 1024L * 1024 -> String.format(Locale.US, "%.0f kB", b / 1024.0)
-    b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2f MB", b / 1048576.0)
-    else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+    b < 1000L -> "$b B"
+    b < 1_000_000L -> String.format(Locale.US, "%.0f kB", b / 1000.0)
+    b < 1_000_000_000L -> String.format(Locale.US, "%.2f MB", b / 1e6)
+    else -> String.format(Locale.US, "%.2f GB", b / 1e9)
 }
 
 private fun dayHead(time: Long): String {
@@ -114,32 +114,88 @@ private fun etaLabel(secs: Long): String = when {
 }
 
 /** A download in progress: name, a bar that fills as bytes arrive, how much and how fast, and a cross to stop it. */
-/** A download in parts that stopped (cancelled, link expired, app closed). Resume carries on from the part it was on. */
+/** The top of a download in parts: the whole file's progress, and the buttons for all of its parts at once. */
 @Composable
-private fun PartsRow(j: PartsJob, modifier: Modifier, onResume: () -> Unit, onRemove: () -> Unit) {
-    val done = j.hashes.size
-    var saved = 0L
-    for (i in 0 until done) saved += PartPlan.length(i, j.total, j.partSize)
+private fun PartsHeader(job: PartsJob, browser: Browser, ctx: Context, modifier: Modifier) {
+    val doneN = job.parts.count { it.done }
+    val have = job.parts.sumOf { if (it.done) it.length else it.bytes }
+    val speed = job.parts.sumOf { it.speed }
+    val going = job.parts.any { !it.done && !it.paused && it.phase != PartRun.FAILED }
+    val status = buildString {
+        append("$doneN of ${job.count} parts done  \u2022  ${sizeLabel(have)} of ${sizeLabel(job.total)}")
+        if (speed > 0) append("  \u2022  ${sizeLabel(speed)}/s")
+    }
+    val all = if (going) "Pause all" else "Resume all"
     Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.Download, Aura.AccentText, Modifier.size(26.dp))
             Spacer(Modifier.size(14.dp))
             Column(Modifier.weight(1f)) {
-                BasicText(j.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(job.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(8.dp))
-                ProgressLine(saved.toFloat() / j.total)
+                ProgressLine(have.toFloat() / job.total)
                 Spacer(Modifier.height(6.dp))
-                BasicText(
-                    "Paused at part ${done + 1} of ${j.count}  \u2022  ${sizeLabel(saved)} of ${sizeLabel(j.total)}",
-                    style = ts(13f, Aura.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+                BasicText(status, style = ts(13f, Aura.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Box(Modifier.semantics { contentDescription = "Resume" }.pressable { onResume() }.padding(horizontal = 12.dp, vertical = 14.dp)) {
-            BasicText("Resume", style = ts(14f, Aura.AccentText, FontWeight.Bold))
+        Box(
+            Modifier.semantics { contentDescription = all }
+                .pressable { if (going) PartsRunner.pauseAll(ctx, job) else PartsRunner.resumeAll(browser, ctx, job) }
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+        ) { BasicText(all, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
+        Box(
+            Modifier.semantics { contentDescription = "Remove this download" }.pressable {
+                PageAsks.show(
+                    Ask("Remove this download?", "Parts that are finished stay in your Downloads folder. The ones still downloading are deleted.", "Remove", "Cancel") { yes, _, _ ->
+                        if (yes) PartsRunner.remove(ctx, job)
+                    },
+                )
+            }.padding(14.dp),
+        ) { Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp)) }
+    }
+}
+
+/** One part of a download in parts. It is its own download: pause, resume or retry it whenever you like. */
+@Composable
+private fun PartRow(p: PartRun, browser: Browser, ctx: Context, modifier: Modifier) {
+    val failed = p.phase == PartRun.FAILED
+    val have = p.bytes
+    val status = when {
+        failed -> "Failed: ${p.note}"
+        p.phase == PartRun.PAUSING -> "Pausing"
+        p.phase == PartRun.WAITING -> "Waiting for space. Move finished parts to your USB drive"
+        p.phase == PartRun.CHECKING -> "Checking the part"
+        p.phase == PartRun.RUNNING -> buildString {
+            append("${sizeLabel(have)} of ${sizeLabel(p.length)}")
+            if (p.speed > 0) append("  \u2022  ${sizeLabel(p.speed)}/s  \u2022  ${etaLabel((p.length - have) / p.speed)}")
         }
-        Box(Modifier.semantics { contentDescription = "Forget this download" }.pressable { onRemove() }.padding(14.dp)) {
-            Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp))
+        p.paused -> "Paused  \u2022  ${sizeLabel(have)} of ${sizeLabel(p.length)}"
+        else -> "Waiting for its turn"
+    }
+    val action = when {
+        failed -> "Retry"
+        p.phase == PartRun.PAUSING || p.phase == PartRun.CHECKING -> ""
+        p.paused -> "Resume"
+        else -> "Pause"
+    }
+    Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(start = 22.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (failed) Ic.Alert else Ic.Download, if (failed) Aura.Rose else Aura.Muted, Modifier.size(22.dp))
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(p.name, style = ts(15f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(7.dp))
+                ProgressLine(have.toFloat() / p.length)
+                Spacer(Modifier.height(5.dp))
+                BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (action.isNotEmpty()) {
+            Box(
+                Modifier.semantics { contentDescription = action }
+                    .pressable { if (action == "Pause") PartsRunner.pause(ctx, p) else PartsRunner.resume(browser, ctx, p) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) { BasicText(action, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
         }
     }
 }
@@ -203,9 +259,7 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
     var rows by remember { mutableStateOf<List<DownloadLog.Item>?>(null) }
     val version = DownloadLog.version
     LaunchedEffect(query, kind, version) { rows = withContext(Dispatchers.IO) { DownloadLog.query(ctx, query.trim(), kind, 400) } }
-    var unfinished by remember { mutableStateOf<List<PartsJob>>(emptyList()) }
-    val jobVersion = PartsJobs.version
-    LaunchedEffect(jobVersion) { unfinished = withContext(Dispatchers.IO) { PartsJobs.stopped(ctx) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { PartsJobs.ensureLoaded(ctx) } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item(key = "head") {
@@ -246,13 +300,14 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
         val live = Transfers.list
         if (query.isBlank() && kind == 0) {
             items(live, key = { "live-${it.id}" }) { t -> TransferRow(t, Modifier.animateItem()) }
-            items(unfinished, key = { "job-${it.id}" }) { j ->
-                PartsRow(j, Modifier.animateItem(), { PartsDownload.start(browser, ctx, j) }, { PartsJobs.remove(ctx, j.id) })
+            for (job in PartsJobs.jobs) {
+                item(key = "pj-${job.id}") { PartsHeader(job, browser, ctx, Modifier.animateItem()) }
+                items(job.parts.filter { !it.done }, key = { "pp-${job.id}-${it.index}" }) { p -> PartRow(p, browser, ctx, Modifier.animateItem()) }
             }
         }
         when {
             list == null -> item { Spacer(Modifier.height(40.dp)) }
-            list.isEmpty() && query.isBlank() && kind == 0 && live.isNotEmpty() -> {}
+            list.isEmpty() && query.isBlank() && kind == 0 && (live.isNotEmpty() || PartsJobs.jobs.isNotEmpty()) -> {}
             list.isEmpty() && query.isBlank() && kind == 0 -> item {
                 EmptyState(Ic.Download, "Nothing downloaded yet", "Files you download are saved in your phone's Downloads folder and listed here.", "Open a page", onOpen)
             }

@@ -2,6 +2,8 @@ import com.killswitch.sheer.GoogleTranslate
 import com.killswitch.sheer.Hls
 import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
+import com.killswitch.sheer.BitsHex
+import com.killswitch.sheer.Chunked
 import com.killswitch.sheer.JoinProblem
 import com.killswitch.sheer.Merger
 import com.killswitch.sheer.PartFile
@@ -61,7 +63,8 @@ class RangeServer(val data: ByteArray, val mode: String) {
                     if (range == null) plain.incrementAndGet()
                     ex.sendResponseHeaders(200, data.size.toLong())
                 }
-                val cut = if (mode == "drop" && range == null) 6L shl 20 else Long.MAX_VALUE
+                var cut = if (mode == "drop" && range == null) 6L shl 20 else Long.MAX_VALUE
+                if (mode == "cut" && range != null && to - from + 1 > 1_500_000 && seen.merge("cut$range", 1, Int::plus)!! == 1) cut = 1_000_000L
                 ex.responseBody.use { o ->
                     var at = from
                     while (at <= to && at - from < cut) {
@@ -141,6 +144,17 @@ fun segmentedSlice(srv: RangeServer, origin: Long, len: Long): ByteArray? {
         }
         return f.readBytes()
     } finally { f.delete() }
+}
+
+/** One part through Chunked into [f]; [bits] is the caller's tick list. Null when it threw, else the message ("" = no message). */
+fun chunkedRun(srv: RangeServer, f: java.io.File, bits: java.util.BitSet, origin: Long, len: Long, connections: Int = 8,
+               cancelled: () -> Boolean = { false }, onBytes: (Long) -> Unit = { }): String? {
+    return try {
+        java.io.RandomAccessFile(f, "rw").use { raf ->
+            Chunked(len, raf.channel, connections, bits, openRange(srv.url), onBytes, { }, cancelled, { }, origin).run()
+        }
+        null
+    } catch (e: java.io.IOException) { e.message ?: "" }
 }
 
 var bad = 0
@@ -349,9 +363,14 @@ fun main() {
     check("a part name is read back", PartPlan.split("a.zip.007") == ("a.zip" to 7) && PartPlan.split("a.zip") == null && PartPlan.split("a.7z.12") == null)
     check("60 GB in 2 GB parts is 30 parts", PartPlan.count(60_000_000_000L, 2_000_000_000L) == 30 && PartPlan.length(29, 60_000_000_000L, 2_000_000_000L) == 2_000_000_000L)
     check("the last part is the rest", PartPlan.length(7, 7_300_000L, 1_000_000L) == 300_000L && PartPlan.count(7_300_000L, 1_000_000L) == 8)
-    check("sizes typed by a person", PartPlan.parseSize("2") == 2_000_000_000L && PartPlan.parseSize("1.5") == 1_500_000_000L &&
-        PartPlan.parseSize("1,5 gb") == 1_500_000_000L && PartPlan.parseSize("1500 MB") == 1_500_000_000L && PartPlan.parseSize("500m") == 500_000_000L)
-    check("not a size", PartPlan.parseSize("abc") == null && PartPlan.parseSize("0") == null && PartPlan.parseSize("") == null && PartPlan.parseSize("-2") == null)
+    check("sizes typed with a unit", PartPlan.bytes("2", "GB") == 2_000_000_000L && PartPlan.bytes("1.5", "gb") == 1_500_000_000L &&
+        PartPlan.bytes("1,5", "GB") == 1_500_000_000L && PartPlan.bytes("500", "MB") == 500_000_000L && PartPlan.bytes(" 750 ", "MB") == 750_000_000L)
+    check("not a size", PartPlan.bytes("abc", "GB") == null && PartPlan.bytes("0", "GB") == null && PartPlan.bytes("", "MB") == null &&
+        PartPlan.bytes("-2", "GB") == null && PartPlan.bytes("2", "parsecs") == null)
+    check("a checklist of ticked chunks survives being written as text", run {
+        val bits = java.util.BitSet().also { it.set(0); it.set(3); it.set(9); it.set(1000) }
+        BitsHex.parse(BitsHex.hex(bits)) == bits && BitsHex.parse("zz") == java.util.BitSet() && BitsHex.parse(BitsHex.hex(java.util.BitSet())).isEmpty
+    })
     check("never more than 9999 parts, never under 100 MB", PartPlan.smallest(60_000_000_000L) == 100_000_000L && PartPlan.count(2_000_000_000_000L, PartPlan.smallest(2_000_000_000_000L)) <= 9999)
     run {
         val raw = ByteArray(7_300_000).also { java.util.Random(3).nextBytes(it) }
@@ -451,6 +470,71 @@ fun main() {
         val got2 = segmentedSlice(srv2, 11_000_000L, 9_000_000L)
         check("the last slice survives a flaky server", got2 != null && got2.contentEquals(big.copyOfRange(11_000_000, 20_000_000)))
         srv2.stop()
+    }
+
+    section("parts: chunks, pause, resume")
+    run {
+        val srv = RangeServer(big, "ok")
+        val f = java.io.File.createTempFile("chunk", ".bin"); val bits = java.util.BitSet()
+        val t0 = System.nanoTime()
+        val r = chunkedRun(srv, f, bits, 0L, big.size.toLong())
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        check("a whole part in chunks is identical (peak ${srv.peak.get()} connections, $ms ms)", r == null && f.readBytes().contentEquals(big) && srv.peak.get() >= 4)
+        check("every chunk is ticked off", bits.nextClearBit(0) >= Chunked.count(big.size.toLong()) && Chunked.bytesDone(bits, big.size.toLong()) == big.size.toLong())
+        srv.stop(); f.delete()
+    }
+    run {
+        // the last 9 MB of a bigger file, as one part: a short last chunk and a start that is not at zero
+        val srv = RangeServer(big, "ok")
+        val f = java.io.File.createTempFile("chunk", ".bin"); val bits = java.util.BitSet()
+        val r = chunkedRun(srv, f, bits, 11_000_000L, 9_000_000L)
+        check("a slice from the middle is exactly those bytes", r == null && f.readBytes().contentEquals(big.copyOfRange(11_000_000, 20_000_000)))
+        srv.stop(); f.delete()
+    }
+    run {
+        // pause part way, then carry on with the same file and tick list: only the missing chunks come over the wire
+        val srv = RangeServer(big, "ok")
+        val f = java.io.File.createTempFile("chunk", ".bin"); val bits = java.util.BitSet()
+        val seen = java.util.concurrent.atomic.AtomicLong()
+        val r1 = chunkedRun(srv, f, bits, 0L, big.size.toLong(), connections = 2, cancelled = { seen.get() > 6_000_000L }, onBytes = { seen.addAndGet(it) })
+        val have = Chunked.bytesDone(bits, big.size.toLong())
+        check("pausing stops it with some chunks ticked and not all", r1 == "cancelled" && have > 0 && have < big.size)
+        val second = java.util.concurrent.atomic.AtomicLong()
+        val r2 = chunkedRun(srv, f, bits, 0L, big.size.toLong(), onBytes = { second.addAndGet(it) })
+        check("resuming finishes an identical file", r2 == null && f.readBytes().contentEquals(big))
+        check("resuming fetched only what was missing (${second.get()} of ${big.size - have})", second.get() <= big.size - have)
+        srv.stop(); f.delete()
+    }
+    run {
+        // a killed app: the tick list went through text and back, the half file is still there
+        val srv = RangeServer(big, "ok")
+        val f = java.io.File.createTempFile("chunk", ".bin"); var bits = java.util.BitSet()
+        val seen = java.util.concurrent.atomic.AtomicLong()
+        chunkedRun(srv, f, bits, 0L, big.size.toLong(), connections = 2, cancelled = { seen.get() > 8_000_000L }, onBytes = { seen.addAndGet(it) })
+        bits = BitsHex.parse(BitsHex.hex(bits))
+        check("after a restart it continues and the file is identical", chunkedRun(srv, f, bits, 0L, big.size.toLong()) == null && f.readBytes().contentEquals(big))
+        srv.stop(); f.delete()
+    }
+    run {
+        val srv = RangeServer(big, "flaky")
+        val f = java.io.File.createTempFile("chunk", ".bin"); val bits = java.util.BitSet()
+        check("a chunk that fails twice is retried", chunkedRun(srv, f, bits, 0L, big.size.toLong()) == null && f.readBytes().contentEquals(big))
+        srv.stop(); f.delete()
+        val cut = RangeServer(big, "cut")
+        val f2 = java.io.File.createTempFile("chunk", ".bin"); val b2 = java.util.BitSet()
+        check("a connection cut in the middle of a chunk carries on from where it stopped", chunkedRun(cut, f2, b2, 0L, big.size.toLong()) == null && f2.readBytes().contentEquals(big))
+        cut.stop(); f2.delete()
+    }
+    run {
+        val deny = RangeServer(big, "deny")
+        val f = java.io.File.createTempFile("chunk", ".bin"); val bits = java.util.BitSet()
+        val r = chunkedRun(deny, f, bits, 0L, big.size.toLong())
+        check("a refused link stops at once with its status (\"$r\")", r != null && r.contains("403") && bits.isEmpty)
+        deny.stop()
+        val nr = RangeServer(big, "norange")
+        val r2 = chunkedRun(nr, f, bits, 0L, big.size.toLong())
+        check("a site that ignores Range says so (\"$r2\")", r2 != null && r2.contains("in parts"))
+        nr.stop(); f.delete()
     }
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")

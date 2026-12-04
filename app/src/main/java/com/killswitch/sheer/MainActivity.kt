@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
         UiPrefs.calmGlass = Settings.calmGlass(this)
         UiPrefs.skipHidden = Settings.skipHidden(this)
         UiPrefs.testHide = Settings.testHide(this)
+        UiPrefs.flatPanels = Settings.flatPanels(this)
         UiPrefs.cap60 = Settings.cap60(this)
         applyRefreshCap(this, UiPrefs.cap60)
         // The theme is one shared object, so every Activity applies the saved choice itself before drawing anything.

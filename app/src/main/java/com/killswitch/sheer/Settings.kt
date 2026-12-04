@@ -45,6 +45,9 @@ object Settings {
     /** Test: hide the bars while a page scrolls, to see whether the glass costs anything at all. Off by default. */
     fun testHide(c: Context) = int(c, "testhide", 0) == 1
 
+    /** Test: big glass panels drawn flat. Off by default. */
+    fun flatPanels(c: Context) = int(c, "flatpanels", 0) == 1
+
     /** Test: draw the page on a SurfaceView instead of a TextureView. The bars then cannot bend it. Off by default. */
 
     /** Test: ask Android to run Sheer at 60 Hz. Off by default. */

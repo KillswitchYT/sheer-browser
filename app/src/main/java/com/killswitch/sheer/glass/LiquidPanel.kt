@@ -3,15 +3,18 @@
 // corner and padding are parameters. See third_party/AndroidLiquidGlass-LICENSE.
 package com.killswitch.sheer.glass
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -28,12 +31,16 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 
-/** A panel of real library glass, for a group of rows. */
+/**
+ * A panel of real library glass, for a group of rows. [softBlur] off skips the blur: right where the panel only sits over the plain
+ * background scene (a smooth gradient, so blurring it changes nothing you can see) and a full-size blur is pure GPU cost.
+ */
 @Composable
 fun LiquidPanel(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     corner: Dp = 32.dp,
+    softBlur: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -41,23 +48,26 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
+    val glass = if (UiPrefs.flatPanels) {
+        Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
+    } else {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { RoundedRectangle(corner) },
+            effects = {
+                colorControls(
+                    brightness = if (isLightTheme) 0.2f else 0f,
+                    saturation = 1.5f
+                )
+                if (softBlur) blur(if (isLightTheme) 16f.dp.toPx() else 8f.dp.toPx())
+                lens(24f.dp.toPx(), 48f.dp.toPx(), depthEffect = true)
+            },
+            highlight = { Highlight.Plain },
+            onDrawSurface = { drawRect(containerColor) }
+        )
+    }
     Column(
-        modifier
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RoundedRectangle(corner) },
-                effects = {
-                    colorControls(
-                        brightness = if (isLightTheme) 0.2f else 0f,
-                        saturation = 1.5f
-                    )
-                    blur(if (isLightTheme) 16f.dp.toPx() else 8f.dp.toPx())
-                    lens(24f.dp.toPx(), 48f.dp.toPx(), depthEffect = true)
-                },
-                highlight = { Highlight.Plain },
-                onDrawSurface = { drawRect(containerColor) }
-            )
-            .padding(contentPadding),
+        modifier.then(glass).padding(contentPadding),
         content = content,
     )
 }

@@ -40,6 +40,9 @@ object UiPrefs {
     /** Test: hide the bars while a page scrolls. */
     var testHide by mutableStateOf(false)
 
+    /** Test: the big glass panels (Settings blocks, dialogs) are drawn as plain tinted shapes, to see what their glass costs the GPU. */
+    var flatPanels by mutableStateOf(false)
+
     /** Test: the page on a SurfaceView, which the engine draws to faster but the glass cannot see. */
 
     /** Test: ask Android to run Sheer at 60 Hz. */

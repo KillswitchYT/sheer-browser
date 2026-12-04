@@ -56,7 +56,8 @@ private val THEMES = listOf("Match phone", "Dark", "Light")
 /** One grouped block: a panel of library glass behind the rows of one topic, rows split by hairlines. */
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
+    // Over the plain background scene a blur shows nothing, so it is skipped here: less for the GPU, same look.
+    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), softBlur = false, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
 }
 
 /** A heading and one quiet line, then the block of that section. */
@@ -237,6 +238,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var calm by remember { mutableStateOf(UiPrefs.calmGlass) }
     var skipHid by remember { mutableStateOf(UiPrefs.skipHidden) }
     var testHide by remember { mutableStateOf(UiPrefs.testHide) }
+    var flatPanels by remember { mutableStateOf(UiPrefs.flatPanels) }
     var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
@@ -277,6 +279,9 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 }
                 ToggleRow("Test: hide the bars while scrolling", "The bars disappear while a page moves. Only to see whether the glass costs anything.", testHide, false) {
                     testHide = it; Settings.flag(ctx, "testhide", it); UiPrefs.testHide = it
+                }
+                ToggleRow("Test: flat panels", "The big glass blocks (like the ones in this screen) are drawn as plain tinted shapes. Only to see what their glass costs.", flatPanels, false) {
+                    flatPanels = it; Settings.flag(ctx, "flatpanels", it); UiPrefs.flatPanels = it
                 }
                 ToggleRow("Test: run at 60 Hz", "Asks Android for 60 Hz. Some phones ignore it, Smoothness shows what ran.", cap60, false) {
                     cap60 = it; Settings.flag(ctx, "cap60", it); UiPrefs.cap60 = it

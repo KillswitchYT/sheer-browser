@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -58,13 +57,13 @@ fun LibraryScreen(browser: Browser, which: Int, backdrop: com.kyant.backdrop.Bac
     ) {
         Canvas(Modifier.fillMaxSize()) { drawAuraScene() }
         val pad = PaddingValues(start = 20.dp, end = 20.dp, top = 78.dp, bottom = 40.dp)
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Box(Modifier.fillMaxSize().topSafePadding().navigationBarsPadding()) {
             when (which) {
                 2 -> ExtensionsPage(browser, pad, seen) { close() }
                 else -> HistoryTab(browser, pad, seen, onOpen = { close() }, startOnMarks = which == 1)
             }
         }
-        Row(Modifier.statusBarsPadding().padding(start = 10.dp, top = 10.dp).align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.topSafePadding().padding(start = 10.dp, top = 10.dp).align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.pressable { close() }.padding(12.dp)) { Icon(Ic.Back, Aura.Text, Modifier.size(26.dp)) }
         }
     }

@@ -40,19 +40,33 @@ object Downloads {
         val size = length(response.headers)
         val mime = mimeType(response.headers, name)
         val fast = fastFor(app, response.headers, response.uri, referer, size)
+        // A size, a site that takes ranges and Android 10+ (the folder it saves into): the file can be fetched in chunks that survive a
+        // pause, a failure, a killed app or an expired link. With "Fast downloads" off it stays one plain stream, which is also the way
+        // around a site whose link works only once.
+        val chunky = Build.VERSION.SDK_INT >= 29 && size >= Segmented.MIN_FILE && canRange(response.headers, response.uri)
+        val resumable = chunky && Settings.fastDownloads(app)
+        val earlier = if (chunky) PartsJobs.same(app, name, size) else null
+        val close = { Thread { runCatching { body.close() } }.start() }
         val go = {
-            browser.toast("Downloading $name")
-            val transfer = Transfers.start(name, source, size)
-            Thread { write(browser, app, name, mime, body, source, transfer, fast) }.start()
+            if (resumable) {
+                // Chunks are fetched with new Range requests, so the stream the page opened is not needed.
+                close()
+                startWhole(browser, app, response.uri, referer, name, mime, size, source)
+            } else {
+                browser.toast("Downloading $name")
+                val transfer = Transfers.start(name, source, size)
+                Thread { write(browser, app, name, mime, body, source, transfer, fast) }.start()
+            }
         }
-        if (!Settings.askDownload(app)) {
+        // Part of this file is already here: always say so, even when questions are switched off, or it would start over next to it.
+        if (!Settings.askDownload(app) && earlier == null) {
             go()
             return
         }
-        val what = (if (size > 0) sizeLabel(size) + " from " else "From ") + source
-        val close = { Thread { runCatching { body.close() } }.start() }
+        val what = (if (size > 0) sizeLabel(size) + " from " else "From ") + source + if (earlier != null) "\nPart of this file is already saved." else ""
         // Cutting into parts needs a size to cut, a site that takes ranges, and Android 10+ for the folder it saves into.
-        if (Build.VERSION.SDK_INT < 29 || size <= PartPlan.GB || !canRange(response.headers, response.uri)) {
+        val cutting = chunky && size > PartPlan.GB
+        if (!cutting && earlier == null) {
             PageAsks.show(
                 Ask("Download this file?", "$name\n$what", "Download", "Cancel") { yes, _, _ ->
                     if (yes) go() else close()
@@ -60,11 +74,9 @@ object Downloads {
             )
             return
         }
-        val earlier = PartsJobs.same(app, name, size)
-        val rows = arrayListOf(Choice("whole", "Download"), Choice("parts", "Download as parts"))
-        if (earlier != null) {
-            rows.add(Choice("resume", "Continue the earlier parts download (${earlier.parts.count { it.done }} of ${earlier.count} parts done)"))
-        }
+        val rows = arrayListOf(Choice("whole", "Download"))
+        if (cutting) rows.add(Choice("parts", "Download as parts"))
+        if (earlier != null) rows.add(Choice("resume", resumeLabel(earlier)))
         PageAsks.show(
             Ask("Download this file?", "$name\n$what", no = "Cancel", choices = rows) { yes, _, picked ->
                 when (if (yes) picked.firstOrNull() else null) {
@@ -80,6 +92,7 @@ object Downloads {
                             earlier.url = response.uri
                             earlier.referer = referer
                             PartsJobs.save(app, earlier)
+                            browser.toast("Continuing $name")
                             PartsRunner.resumeAll(browser, app, earlier)
                         }
                     }
@@ -87,6 +100,19 @@ object Downloads {
                 }
             },
         )
+    }
+
+    private fun resumeLabel(job: PartsJob): String {
+        if (!job.whole) return "Refresh download link and continue (${job.parts.count { it.done }} of ${job.count} parts done)"
+        val have = job.parts.sumOf { if (it.done) it.length else Chunked.bytesDone(it.chunks, it.length) }
+        return "Refresh download link (${have * 100 / job.total}% already saved)"
+    }
+
+    private fun startWhole(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String) {
+        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, size, source, whole = true)
+        PartsJobs.add(app, job)
+        browser.toast("Downloading $name")
+        PartsRunner.resumeAll(browser, app, job)
     }
 
     private fun askPartSize(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String) {

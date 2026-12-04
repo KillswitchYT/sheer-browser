@@ -5,7 +5,9 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -49,16 +51,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hookPageRequests() {
+        // The system bars are always hidden (see hideBars), so a fullscreen video only turns the screen.
         browser.setImmersive = { on ->
-            val c = WindowCompat.getInsetsController(window, window.decorView)
-            if (on) {
-                c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                c.hide(WindowInsetsCompat.Type.systemBars())
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                c.show(WindowInsetsCompat.Type.systemBars())
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
+            requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         browser.filePicker = { types, multiple, cb ->
             val mimes = types.filter { it.isNotBlank() }
@@ -122,12 +117,29 @@ class MainActivity : ComponentActivity() {
         val bars = if (Aura.isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        // Without this the camera hole would leave a black strip at the top once the status bar is gone.
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
+        hideBars()
         window.decorView.setBackgroundColor(Aura.Ink.toArgb())
         Gecko.runtime(this)
         hookPageRequests()
         Extensions.start(this, browser)
         if (b == null) open(intent) // a re-created activity still holds the old intent, do not open the link twice
         setContent { SheerShell(browser, jump.intValue) }
+    }
+
+    /** Full screen app: no status bar, no navigation bar. A swipe from the top or bottom edge shows them for a moment and they hide again. */
+    private fun hideBars() {
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
     }
 
     override fun onNewIntent(intent: Intent) {

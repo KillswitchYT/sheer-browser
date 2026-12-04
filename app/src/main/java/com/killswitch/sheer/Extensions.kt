@@ -19,13 +19,13 @@ import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
 
 /**
- * Browser extensions through the engine's own WebExtension support. uBlock Origin ships inside the app (assets/extensions/ublock) and is
- * switched on for every tab, private ones too. Others, Bitwarden for one, are added from Mozilla's add-on site only when the person asks.
- * A toolbar button opens its popup in a sheet over the app; extension pages open as normal tabs.
+ * Browser extensions through the engine's own WebExtension support. Nothing but the hidden media finder ships inside the app; the rest
+ * (uBlock Origin, Bitwarden) come from Mozilla's add-on site only when the person asks. A toolbar button opens its popup in a sheet
+ * over the app; extension pages open as normal tabs.
  */
 object Extensions {
-    const val UBLOCK_ID = "uBlock0@raymondhill.net"
-    private const val UBLOCK_URI = "resource://android/assets/extensions/ublock/"
+    /** The copy that used to ship inside the app (up to 0.1.41). Only a built-in one is cleaned up, never one the person installed. */
+    private const val OLD_UBLOCK_ID = "uBlock0@raymondhill.net"
     const val BITWARDEN_URL = "https://addons.mozilla.org/firefox/downloads/latest/bitwarden-password-manager/latest.xpi"
 
     /** What the engine says is installed. Read again with [refresh]. */
@@ -49,6 +49,7 @@ object Extensions {
 
     /** A page can give an extension's button its own look (uBlock Origin shows how many things it blocked there). */
     private val pageButtons = java.util.WeakHashMap<GeckoSession, HashMap<String, WebExtension.Action>>()
+    private var cleaned = false
     private var app: Context? = null
     private var browser: Browser? = null
 
@@ -86,26 +87,7 @@ object Extensions {
                 }
             },
         )
-        controller.ensureBuiltIn(UBLOCK_URI, UBLOCK_ID).then(
-            object : GeckoResult.OnValueListener<WebExtension, Void> {
-                override fun onValue(value: WebExtension?): GeckoResult<Void>? {
-                    Log.i("SheerExt", "built-in ready: ${value?.id} enabled=${value?.metaData?.enabled}")
-                    if (value != null) {
-                        wire(value)
-                        controller.setAllowedInPrivateBrowsing(value, true)
-                    }
-                    refresh()
-                    return null
-                }
-            },
-            object : GeckoResult.OnExceptionListener<Void> {
-                override fun onException(exception: Throwable): GeckoResult<Void>? {
-                    Log.w("SheerExt", "uBlock Origin did not start", exception)
-                    refresh()
-                    return null
-                }
-            },
-        )
+        refresh()
     }
 
     fun refresh() {
@@ -113,7 +95,13 @@ object Extensions {
         controller.list().then(
             object : GeckoResult.OnValueListener<List<WebExtension>, Void> {
                 override fun onValue(value: List<WebExtension>?): GeckoResult<Void>? {
-                    val all = value.orEmpty().filter { it.id != Media.ID }
+                    val old = value.orEmpty().filter { it.id == OLD_UBLOCK_ID && it.isBuiltIn }
+                    // Once per run: a list that still shows it after an uninstall must not start this over and over.
+                    if (!cleaned) {
+                        cleaned = true
+                        old.forEach { controller.uninstall(it) }
+                    }
+                    val all = value.orEmpty().filter { it.id != Media.ID && it !in old }
                     Log.i("SheerExt", "installed: ${all.map { it.id }}")
                     all.forEach { wire(it); loadIcon(it) }
                     list = all

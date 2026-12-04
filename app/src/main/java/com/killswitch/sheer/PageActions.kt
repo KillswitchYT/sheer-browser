@@ -28,11 +28,11 @@ object PageActions {
             Ask(title, link.ifEmpty { image }, no = "Close", choices = rows) { yes, _, picked ->
                 if (yes) {
                     when (picked.firstOrNull()) {
-                        "tab" -> browser.newTab(link, tab.incognito)
+                        "tab" -> browser.newTab(link, tab.incognito, from = tab)
                         "copylink" -> browser.copy(link, "Link")
                         "sharelink" -> browser.share(link)
                         "save" -> browser.saveImage(image)
-                        "imgtab" -> browser.newTab(image, tab.incognito)
+                        "imgtab" -> browser.newTab(image, tab.incognito, from = tab)
                         "copyimg" -> browser.copy(image, "Address")
                         else -> {}
                     }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -141,10 +140,11 @@ fun SheerShell(browser: Browser, jump: Int) {
     val reach = .10f + .04f * (steps - 1)
 
     val bars = WindowInsets.systemBars.asPaddingValues()
+    val topPad = topSafe.asPaddingValues().calculateTopPadding()
     // With the bars at the top the lists start below the tab bar (8 + 64 + 12 dp) and need no room at the bottom.
     val barsTop = UiPrefs.addressTop
-    val pad = if (barsTop) PaddingValues(16.dp, bars.calculateTopPadding() + 84.dp, 16.dp, bars.calculateBottomPadding() + 24.dp)
-    else PaddingValues(16.dp, bars.calculateTopPadding() + 12.dp, 16.dp, bars.calculateBottomPadding() + 110.dp)
+    val pad = if (barsTop) PaddingValues(16.dp, topPad + 84.dp, 16.dp, bars.calculateBottomPadding() + 24.dp)
+    else PaddingValues(16.dp, topPad + 12.dp, 16.dp, bars.calculateBottomPadding() + 110.dp)
 
     val page: @Composable (Int, Boolean) -> Unit = { i, active ->
         val seen = seenFor[i]
@@ -197,7 +197,7 @@ fun SheerShell(browser: Browser, jump: Int) {
         val hideBars = animateFloatAsState(if (UiPrefs.barsHidden) 1f else 0f, tween(300, easing = FastOutSlowInEasing), label = "hideTabBar")
         if (!UiPrefs.fullscreen) LiquidBottomTabs(
             selectedTabIndex = { tab }, onTabSelected = { switchTo(it) }, backdrop = barBackdrop, tabsCount = TABS.size,
-            modifier = (if (barsTop) Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            modifier = (if (barsTop) Modifier.align(Alignment.TopCenter).topSafePadding().padding(start = 16.dp, end = 16.dp, top = 8.dp)
             else Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp))
                 .graphicsLayer {
                     val h = hideBars.value
@@ -234,7 +234,7 @@ fun SheerShell(browser: Browser, jump: Int) {
 private fun BoxScope.BarsHandle(top: Boolean) {
     val bring = { UiPrefs.barsHidden = false }
     Box(
-        Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).then(if (top) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+        Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).then(if (top) Modifier.topSafePadding() else Modifier.navigationBarsPadding())
             .pointerInput(Unit) { detectTapGestures(onTap = { bring() }) }
             .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (if (top) dy > 8f else dy < -8f) bring() } }
             .padding(horizontal = 56.dp, vertical = 14.dp),

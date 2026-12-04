@@ -290,7 +290,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 ToggleRow("Ask before downloading", "Shows the file name, size and site first. Cancel stops it before anything is saved.", askDl, false) {
                     askDl = it; Settings.flag(ctx, "askdl", it)
                 }
-                ToggleRow("Fast downloads", "Big files come over 8 connections at once. Sites that refuse it fall back to one. Applies to the next download.", fastDl, false) {
+                ToggleRow("Fast downloads", "Big files come over 8 connections at once and can be paused or continued later, even from a new link. Off: one plain stream that cannot be continued (for sites whose link works only once). Applies to the next download.", fastDl, false) {
                     fastDl = it; Settings.flag(ctx, "fastdl", it)
                 }
             }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -46,7 +45,7 @@ fun ExtensionPopupSheet(backdrop: Backdrop, popup: Extensions.Popup) {
         )
         LiquidPanel(
             backdrop,
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp).navigationBarsPadding()
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().topSafePadding().padding(horizontal = 12.dp, vertical = 12.dp).navigationBarsPadding()
                 .graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 80.dp.toPx() }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
             corner = 32.dp,

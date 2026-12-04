@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -107,7 +105,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
     // the glass blurs the page, the end of a page can hide behind the bars) or stops above the bars (Settings, "Page scrolls under the bars").
     val top = UiPrefs.addressTop
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = topSafe.asPaddingValues().calculateTopPadding()
     // Bars at the top: the tab bar sits under the status bar (8 dp gap, 64 dp tall), the address row under it (8 dp gap, 48 dp tall).
     val under = UiPrefs.pageUnder || UiPrefs.fullscreen || UiPrefs.barsHidden
     val haptic = LocalHapticFeedback.current
@@ -174,6 +172,9 @@ fun BrowseTab(browser: Browser, active: Boolean) {
             }
         }
     }
+    // Registered first, so it only answers when no other back handler wants the gesture: a tab opened from a link goes away
+    // and the page it came from is shown again.
+    BackHandler(enabled = active && tab?.canBack != true && browser.hasOpener(tab)) { tab?.let { browser.close(it.id) } }
     BackHandler(enabled = active && editing) { leaveEdit() }
     BackHandler(enabled = active && finding) { closeFind() }
     LaunchedEffect(UiPrefs.findRequest) { if (UiPrefs.findRequest > 0 && active && tab?.session != null) finding = true }
@@ -205,14 +206,14 @@ fun BrowseTab(browser: Browser, active: Boolean) {
         }
 
         Box(
-            Modifier.align(Alignment.TopStart).statusBarsPadding().fillMaxWidth().height(2.dp).drawBehind {
+            Modifier.align(Alignment.TopStart).topSafePadding().fillMaxWidth().height(2.dp).drawBehind {
                 val p = progress.value
                 if (p > .001f) drawRect(Aura.Accent, size = Size(size.width * p, size.height))
             },
         )
 
         if (!UiPrefs.fullscreen) Row(
-            (if (top) Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 80.dp)
+            (if (top) Modifier.align(Alignment.TopCenter).fillMaxWidth().topSafePadding().padding(start = 16.dp, end = 16.dp, top = 80.dp)
             else Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = if (editing || finding) 8.dp else 96.dp))
                 .graphicsLayer {

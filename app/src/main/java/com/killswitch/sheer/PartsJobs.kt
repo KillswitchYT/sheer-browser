@@ -22,10 +22,13 @@ class PartRun(val job: PartsJob, val index: Int) {
         const val CHECKING = 3
         const val PAUSING = 4
         const val FAILED = 5
+
+        /** Stands in for the SHA-256 of a whole file: reading a 4 GB file back just to hash it is not worth it, and nothing checks it. */
+        val UNHASHED = "0".repeat(64)
     }
 
     val length: Long = PartPlan.length(index, job.total, job.partSize)
-    val name: String get() = PartPlan.name(job.name, index, job.count)
+    val name: String get() = if (job.whole) job.name else PartPlan.name(job.name, index, job.count)
 
     // Saved in the job file.
     /** The chunks that are finished. */
@@ -36,6 +39,8 @@ class PartRun(val job: PartsJob, val index: Int) {
     var uri: String? = null
     /** Stopped by the person (or by a restart): it does not start on its own. */
     var paused by mutableStateOf(false)
+    /** Where the finished file of a whole-file download ended up (not saved: only needed in the run that finishes it). */
+    var sealedUri: String? = null
 
     // What is going on right now.
     var phase by mutableIntStateOf(IDLE)
@@ -60,6 +65,8 @@ class PartsJob(
     val total: Long,
     val partSize: Long,
     val source: String,
+    /** One file saved straight into Downloads under its own name, in chunks that survive a pause, a kill or an expired link. Not cut into parts. */
+    val whole: Boolean = false,
 ) {
     val count: Int = PartPlan.count(total, partSize)
     val parts: List<PartRun> = List(count) { PartRun(this, it) }
@@ -124,6 +131,7 @@ object PartsJobs {
                 append("total=").append(j.total).append('\n')
                 append("part=").append(j.partSize).append('\n')
                 append("source=").append(j.source).append('\n')
+                append("whole=").append(if (j.whole) 1 else 0).append('\n')
                 for (p in j.parts) {
                     append("p").append(p.index).append('=').append(if (p.paused) 1 else 0).append('|')
                     append(p.hash ?: "-").append('|').append(p.uri ?: "-").append('|')
@@ -145,6 +153,7 @@ object PartsJobs {
         val j = PartsJob(
             m["id"] ?: return null, m["url"] ?: return null, m["referer"]?.ifEmpty { null }, m["name"] ?: return null,
             m["mime"] ?: "application/octet-stream", m["total"]?.toLong() ?: return null, m["part"]?.toLong() ?: return null, m["source"] ?: "",
+            m["whole"] == "1",
         )
         // Jobs saved by 0.1.40 only listed the hashes of the finished parts.
         m["hashes"]?.split(',')?.filter { it.length == 64 }?.forEachIndexed { i, h -> j.parts.getOrNull(i)?.hash = h }

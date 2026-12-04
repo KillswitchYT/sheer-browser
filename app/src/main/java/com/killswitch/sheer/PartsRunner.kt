@@ -103,7 +103,8 @@ object PartsRunner {
         Thread { runPart(browser, app, p) }.start()
     }
 
-    private fun folder(job: PartsJob) = "${Environment.DIRECTORY_DOWNLOADS}/${job.name} parts/"
+    private fun folder(job: PartsJob) =
+        if (job.whole) "${Environment.DIRECTORY_DOWNLOADS}/" else "${Environment.DIRECTORY_DOWNLOADS}/${job.name} parts/"
 
     private fun runPart(browser: Browser, app: Context, p: PartRun) {
         val job = p.job
@@ -138,7 +139,7 @@ object PartsRunner {
         val m = e.message.orEmpty()
         return when {
             Regex("HTTP (401|403|404|410)").containsMatchIn(m) ->
-                "the link no longer works (it may have expired). Start the download again from the page and choose to continue it"
+                "the link no longer works (it may have expired). Tap Refresh link, start the download again on the page and choose Refresh download link"
             m.contains("in parts") -> m
             m.isEmpty() -> "the connection broke"
             else -> m
@@ -182,12 +183,13 @@ object PartsRunner {
     private fun fresh(app: Context, p: PartRun): ParcelFileDescriptor {
         val res = app.contentResolver
         synchronized(p.chunks) { p.chunks.clear() }
-        clear(res, folder(p.job), p.name)
+        // A whole file shares Downloads with everything else: never wipe a finished file of the same name, let Android rename the new one.
+        if (!p.job.whole) clear(res, folder(p.job), p.name)
         val uri = res.insert(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, p.name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.MIME_TYPE, if (p.job.whole) p.job.mime else "application/octet-stream")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, folder(p.job))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
                 // A paused part may sit for days; Android would drop a hidden file after a week.
@@ -203,8 +205,10 @@ object PartsRunner {
     private fun seal(app: Context, p: PartRun) {
         val res = app.contentResolver
         val uri = Uri.parse(p.uri ?: throw IOException("the part file is gone"))
-        val hash = res.openInputStream(uri)?.use { Sha.of(it, { p.stop }) } ?: throw IOException("could not read the part back")
+        val hash = if (p.job.whole) PartRun.UNHASHED
+        else res.openInputStream(uri)?.use { Sha.of(it, { p.stop }) } ?: throw IOException("could not read the part back")
         res.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        if (p.job.whole) p.sealedUri = uri.toString()
         p.hash = hash
         p.uri = null
         synchronized(p.chunks) { p.chunks.clear() }
@@ -215,9 +219,24 @@ object PartsRunner {
             if (job.removed) return
             job.removed = true
         }
-        writeInfo(app, job)
+        if (job.whole) {
+            finishWhole(browser, app, job)
+        } else {
+            writeInfo(app, job)
+            browser.toast("All ${job.count} parts are in Downloads, folder \"${job.name} parts\"")
+        }
         PartsJobs.forget(app, job)
-        browser.toast("All ${job.count} parts are in Downloads, folder \"${job.name} parts\"")
+    }
+
+    /** The file is whole and visible: list it in the Downloads tab like any other download. */
+    private fun finishWhole(browser: Browser, app: Context, job: PartsJob) {
+        val uri = job.parts[0].sealedUri.orEmpty()
+        // Android renames a file whose name is taken, so ask what it is called now.
+        val shown = runCatching {
+            app.contentResolver.query(Uri.parse(uri), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: job.name
+        DownloadLog.add(app, shown, job.mime, job.total, uri, job.source)
+        browser.toast("Saved to Downloads: $shown")
     }
 
     private fun saveSoon(app: Context, job: PartsJob) {

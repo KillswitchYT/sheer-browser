@@ -34,6 +34,9 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     var crashed by mutableStateOf(false)
     var session by mutableStateOf<GeckoSession?>(null)
 
+    /** The tab whose link opened this one (-1 when the person opened it themselves). Back with nothing left to go back to closes this tab and returns there. */
+    var openerId = -1
+
     /** Asking sites for their computer version of the page. */
     var desktop by mutableStateOf(false)
 
@@ -128,8 +131,9 @@ class Browser(private val app: Context) {
         Settings.setStr(app, "tabs", JSONObject().put("t", a).put("s", s).toString())
     }
 
-    fun newTab(url: String? = null, incognito: Boolean = false): BTab {
+    fun newTab(url: String? = null, incognito: Boolean = false, from: BTab? = null): BTab {
         val t = BTab(nextId++, url.orEmpty(), "", incognito)
+        t.openerId = from?.id ?: -1
         tabs.add(t)
         selectedId = t.id
         if (url != null) ensure(t)
@@ -215,7 +219,8 @@ class Browser(private val app: Context) {
             tabs.add(n)
             selectedId = n.id
         } else if (t.id == selectedId) {
-            selectedId = tabs[i.coerceAtMost(tabs.size - 1)].id
+            // A tab that was opened from another one hands the screen back to it, not to its neighbour in the list.
+            selectedId = (tabs.firstOrNull { it.id == t.openerId } ?: tabs[i.coerceAtMost(tabs.size - 1)]).id
             showCurrent()
         }
         scheduleSave()
@@ -284,6 +289,8 @@ class Browser(private val app: Context) {
         if (!UrlInput.isWeb(url)) return
         newTab(url.trim())
     }
+
+    fun hasOpener(t: BTab?): Boolean = t != null && tabs.any { it.id == t.openerId }
 
     fun back() { current?.session?.goBack() }
     fun forward() { current?.session?.goForward() }
@@ -371,6 +378,7 @@ class Browser(private val app: Context) {
             // A link that opens a new window (target=_blank, window.open): it becomes a new tab. Gecko opens the session we hand back.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 val nt = BTab(nextId++, uri, "", t.incognito)
+                nt.openerId = t.id
                 val ns = makeSession(t.incognito)
                 attach(nt, ns)
                 nt.session = ns

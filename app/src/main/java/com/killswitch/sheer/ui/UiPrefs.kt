@@ -2,10 +2,19 @@ package com.killswitch.sheer.ui
 
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 
 /** Choices that change how the screen is laid out, held as Compose state so a change in Settings shows at once. */
 object UiPrefs {
@@ -73,3 +82,10 @@ fun applyRefreshCap(a: android.app.Activity, on: Boolean) {
     lp.preferredRefreshRate = if (on) 60f else 0f
     a.window.attributes = lp
 }
+
+/** The system bars are hidden (a swipe from an edge shows them for a moment), so at the top only the camera hole is left to keep clear of. */
+val topSafe: WindowInsets
+    @Composable get() = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+
+@Composable
+fun Modifier.topSafePadding(): Modifier = windowInsetsPadding(topSafe)

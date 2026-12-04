@@ -155,9 +155,73 @@ private fun PartsHeader(job: PartsJob, browser: Browser, ctx: Context, modifier:
     }
 }
 
+/** The link expired: open the page the download came from, so a tap on its download button gives a fresh link. Sheer then offers to continue. */
+private fun refreshLink(browser: Browser, job: PartsJob, onOpen: () -> Unit) {
+    val page = job.referer?.takeIf { it.startsWith("http") } ?: Uri.parse(job.url).let { "${it.scheme}://${it.host}/" }
+    browser.newTab(page)
+    onOpen()
+    browser.toast("Tap the download again, then choose Refresh download link")
+}
+
+/** A whole file saved in chunks: one row with its progress, Pause / Resume / Retry, Refresh link and a cross. */
+@Composable
+private fun WholeRow(job: PartsJob, browser: Browser, ctx: Context, onOpen: () -> Unit, modifier: Modifier) {
+    val p = job.parts[0]
+    val failed = p.phase == PartRun.FAILED
+    val have = p.bytes
+    val status = when {
+        failed -> "Failed: ${p.note}"
+        p.phase == PartRun.PAUSING -> "Pausing"
+        p.phase == PartRun.WAITING -> "Waiting for free space on the phone"
+        p.phase == PartRun.CHECKING -> "Finishing"
+        p.phase == PartRun.RUNNING -> buildString {
+            append("${sizeLabel(have)} of ${sizeLabel(p.length)}")
+            if (p.speed > 0) append("  \u2022  ${sizeLabel(p.speed)}/s  \u2022  ${etaLabel((p.length - have) / p.speed)}")
+        }
+        p.paused -> "Paused  \u2022  ${sizeLabel(have)} of ${sizeLabel(p.length)}"
+        else -> "Starting"
+    }
+    val action = when {
+        failed -> "Retry"
+        p.phase == PartRun.PAUSING || p.phase == PartRun.CHECKING -> ""
+        p.paused -> "Resume"
+        else -> "Pause"
+    }
+    Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (failed) Ic.Alert else Ic.Download, if (failed) Aura.Rose else Aura.AccentText, Modifier.size(26.dp))
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(job.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                ProgressLine(have.toFloat() / p.length)
+                Spacer(Modifier.height(6.dp))
+                BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
+                if (failed || p.paused) TextAction("Refresh link", { refreshLink(browser, job, onOpen) }, Aura.AccentText)
+            }
+        }
+        if (action.isNotEmpty()) {
+            Box(
+                Modifier.semantics { contentDescription = action }
+                    .pressable { if (action == "Pause") PartsRunner.pause(ctx, p) else PartsRunner.resume(browser, ctx, p) }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+            ) { BasicText(action, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
+        }
+        Box(
+            Modifier.semantics { contentDescription = "Remove this download" }.pressable {
+                PageAsks.show(
+                    Ask("Remove this download?", "The part that is already downloaded is deleted.", "Remove", "Cancel") { yes, _, _ ->
+                        if (yes) PartsRunner.remove(ctx, job)
+                    },
+                )
+            }.padding(14.dp),
+        ) { Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp)) }
+    }
+}
+
 /** One part of a download in parts. It is its own download: pause, resume or retry it whenever you like. */
 @Composable
-private fun PartRow(p: PartRun, browser: Browser, ctx: Context, modifier: Modifier) {
+private fun PartRow(p: PartRun, browser: Browser, ctx: Context, onOpen: () -> Unit, modifier: Modifier) {
     val failed = p.phase == PartRun.FAILED
     val have = p.bytes
     val status = when {
@@ -188,6 +252,7 @@ private fun PartRow(p: PartRun, browser: Browser, ctx: Context, modifier: Modifi
                 ProgressLine(have.toFloat() / p.length)
                 Spacer(Modifier.height(5.dp))
                 BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
+                if (failed) TextAction("Refresh link", { refreshLink(browser, p.job, onOpen) }, Aura.AccentText)
             }
         }
         if (action.isNotEmpty()) {
@@ -301,8 +366,12 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
         if (query.isBlank() && kind == 0) {
             items(live, key = { "live-${it.id}" }) { t -> TransferRow(t, Modifier.animateItem()) }
             for (job in PartsJobs.jobs) {
+                if (job.whole) {
+                    if (!job.finished) item(key = "pj-${job.id}") { WholeRow(job, browser, ctx, onOpen, Modifier.animateItem()) }
+                    continue
+                }
                 item(key = "pj-${job.id}") { PartsHeader(job, browser, ctx, Modifier.animateItem()) }
-                items(job.parts.filter { !it.done }, key = { "pp-${job.id}-${it.index}" }) { p -> PartRow(p, browser, ctx, Modifier.animateItem()) }
+                items(job.parts.filter { !it.done }, key = { "pp-${job.id}-${it.index}" }) { p -> PartRow(p, browser, ctx, onOpen, Modifier.animateItem()) }
             }
         }
         when {

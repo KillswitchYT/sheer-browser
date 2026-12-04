@@ -106,12 +106,28 @@ object FrameMeter {
         fun mb(b: Long) = String.format(Locale.US, "%.1f MB", b / 1048576.0)
         val odex = files.filter { it.name.endsWith(".odex") }.sumOf { it.length() }
         val vdex = files.filter { it.name.endsWith(".vdex") }.sumOf { it.length() }
-        val verdict = when {
-            files.isEmpty() -> "Could not read the compiled code on this phone."
-            odex < 1_000_000L -> "Nothing is compiled. Sheer's own code runs interpreted and is compiled on the fly while you use it, which is slow."
-            else -> "Compiled code is in place."
+        // What this running process really loaded, from the kernel's own list of mapped files. It does not depend on being allowed to
+        // read the files, and the executable part of the .odex is the compiled code.
+        var live = 0L
+        val seen = linkedSetOf<String>()
+        runCatching {
+            File("/proc/self/maps").forEachLine { l ->
+                if (c.packageName !in l) return@forEachLine
+                val f = l.trim().split(Regex("\\s+"), limit = 6)
+                val path = f.getOrNull(5) ?: return@forEachLine
+                if (!path.endsWith(".odex") && !path.endsWith(".vdex") && !path.endsWith(".art")) return@forEachLine
+                seen.add(path.substringAfterLast('/'))
+                val r = f[0].split('-')
+                if (path.endsWith(".odex") && f[1].contains('x')) live += java.lang.Long.parseUnsignedLong(r[1], 16) - java.lang.Long.parseUnsignedLong(r[0], 16)
+            }
         }
-        return "Installed $age.\n\nCompiled code: ${mb(odex)}\nChecked code: ${mb(vdex)}\n\n$verdict\n\n" +
+        val verdict = when {
+            live >= 1_000_000L -> "Compiled code is in use."
+            odex >= 1_000_000L -> "Compiled code is on disk, but this run started without it. Swipe Sheer away from recents and open it again."
+            files.isEmpty() && seen.isEmpty() -> "Could not read the compiled code on this phone."
+            else -> "Nothing is compiled. Sheer's own code runs interpreted and is compiled on the fly while you use it, which is slow."
+        }
+        return "Installed $age.\n\nOn disk: compiled ${mb(odex)}, checked ${mb(vdex)}\nIn use now: compiled ${mb(live)}\nFiles in use: ${seen.joinToString().ifEmpty { "none" }}\n\n$verdict\n\n" +
             "Every update starts again from nothing. Android compiles the app while the phone is idle and charging."
     }
 }

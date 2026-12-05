@@ -59,7 +59,7 @@ private val THEMES = listOf("Match phone", "Dark", "Light")
 /** One grouped block: a panel of library glass behind the rows of one topic, rows split by hairlines. */
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
+    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), overScene = true, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
 }
 
 /** A heading and one quiet line, then the block of that section. */
@@ -386,14 +386,14 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
-                LinkRow(Ic.Clock, "Auto test (about 30 seconds)", false) {
+                LinkRow(Ic.Clock, "Auto test (about 20 seconds)", false) {
                     if (!testing) {
                         testing = true
                         browser.toast("Auto test running. Do not touch the screen.")
                         scope.launch {
                             val r = runCatching { AutoTest.run(listState) }.getOrElse { "The test stopped: ${it.message}" }
                             testing = false
-                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. The first and last line are the same build: the gap between them is how much the numbers wobble.")
+                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. The first and third line are the same build: the gap between them is how much the numbers wobble.")
                         }
                     }
                 }

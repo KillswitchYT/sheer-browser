@@ -56,8 +56,8 @@ private val THEMES = listOf("Match phone", "Dark", "Light")
 /** One grouped block: a panel of library glass behind the rows of one topic, rows split by hairlines. */
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    // Over the plain background scene a blur shows nothing, so it is skipped here: less for the GPU, same look.
-    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), softBlur = false, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
+    // Over the plain background scene only the rim bends anything, so only the rim gets the expensive glass.
+    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), rimOnly = true, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
 }
 
 /** A heading and one quiet line, then the block of that section. */

@@ -30,17 +30,19 @@ class PlainTestActivity : Activity() {
     private var view: GeckoView? = null
     private var session: GeckoSession? = null
     private var surface = true
+    private var note = "starting"
     private val handler = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
         override fun run() {
             val s = FrameMeter.sample()
             FrameMeter.reset()
-            status.text = if (surface) {
+            val mode = if (surface) {
                 "SurfaceView, like Firefox. The window gets no frames from it, so there is no number: judge by feel."
             } else {
                 String.format(Locale.US, "TextureView, like Sheer: %d frames a second, GPU %.1f ms", s.frames, s.gpuMs)
             }
+            status.text = "$mode\nPage: $note"
             handler.postDelayed(this, 1000)
         }
     }
@@ -78,6 +80,16 @@ class PlainTestActivity : Activity() {
         root.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
         val s = GeckoSession()
+        // What the page is doing, shown in the top line, so a black screen can be told apart from a page that never loaded.
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) { note = "loading" }
+            override fun onProgressChange(session: GeckoSession, progress: Int) { note = "loading $progress%" }
+            override fun onPageStop(session: GeckoSession, success: Boolean) { note = if (success) "loaded" else "failed to load" }
+        }
+        s.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCrash(session: GeckoSession) { note = "the page process crashed" }
+            override fun onKill(session: GeckoSession) { note = "the page process was killed" }
+        }
         s.open(Gecko.runtime(this))
         s.loadUri(intent.getStringExtra("url") ?: "about:blank")
         session = s
@@ -93,7 +105,11 @@ class PlainTestActivity : Activity() {
         val v = GeckoView(this)
         v.setViewBackend(if (useSurface) GeckoView.BACKEND_SURFACE_VIEW else GeckoView.BACKEND_TEXTURE_VIEW)
         holder.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        session?.let { v.setSession(it) }
+        session?.let {
+            v.setSession(it)
+            it.setActive(true)
+            it.setFocused(true)
+        }
         view = v
         switchButton.text = if (useSurface) "Switch to TextureView (like Sheer)" else "Switch to SurfaceView (like Firefox)"
     }

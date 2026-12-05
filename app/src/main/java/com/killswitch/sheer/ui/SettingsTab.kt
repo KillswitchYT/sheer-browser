@@ -228,7 +228,7 @@ private fun UpdateRows() {
 }
 
 @Composable
-fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onNotice: (String, String) -> Unit) {
+fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
     val ctx = LocalContext.current
     val sysDark = isSystemInDarkTheme()
     var theme by remember { mutableIntStateOf(Settings.theme(ctx)) }
@@ -386,6 +386,15 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
+                LinkRow(Ic.Clock, "Page scroll test (about 20 seconds)", false) {
+                    val t = browser.current
+                    if (t == null || t.session == null || t.url.isBlank()) {
+                        browser.toast("Open a long web page in Browse first, like a Wikipedia article")
+                    } else {
+                        AutoTest.pageRequest++
+                        onOpenBrowse()
+                    }
+                }
                 LinkRow(Ic.Clock, "Auto test (about 20 seconds)", false) {
                     if (!testing) {
                         testing = true

@@ -4,7 +4,14 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.killswitch.sheer.FrameMeter
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.PanZoomController
+import org.mozilla.geckoview.ScreenLength
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -18,9 +25,9 @@ object AutoTest {
     suspend fun run(list: LazyListState): String {
         val keepFlat = UiPrefs.flatPanels
         val setups = listOf(
-            Setup("Lens only (as shipped)", 4),
-            Setup("Lens and colour boost", 6),
-            Setup("Lens only again", 4),
+            Setup("Lens and colour boost (as shipped)", 6),
+            Setup("Lens only", 4),
+            Setup("As shipped again", 6),
             Setup("Whole glass chain", 0),
             Setup("Flat", 1),
         )
@@ -46,4 +53,51 @@ object AutoTest {
         }
         return out.toString()
     }
+
+    /** Settings asks for the page scroll test by bumping this; the Browse tab runs it once it is on screen and hands the text back. */
+    var pageRequest by mutableIntStateOf(0)
+    var pageHandled = 0
+    var pageResult by mutableStateOf<String?>(null)
+
+    /**
+     * Scrolls the open page by itself (about 1000 px a second for 3 seconds) with the bars as they are, hidden, and with calm glass, and
+     * says how many frames per second the screen got. Needs a long page, or the scroll stops at the bottom and the numbers mean nothing.
+     */
+    suspend fun runPage(session: GeckoSession): String {
+        val keepHidden = UiPrefs.barsHidden
+        val keepCalm = UiPrefs.calmGlass
+        val setups = listOf(
+            PageSetup("Bars as they are", false, false),
+            PageSetup("Bars hidden", true, false),
+            PageSetup("Bars as they are again", false, false),
+            PageSetup("Calm glass", false, true),
+        )
+        val pc = session.panZoomController
+        val out = StringBuilder()
+        try {
+            delay(900)
+            for (s in setups) {
+                UiPrefs.barsHidden = s.hidden
+                UiPrefs.calmGlass = s.calm
+                pc.scrollTo(ScreenLength.zero(), ScreenLength.zero(), PanZoomController.SCROLL_BEHAVIOR_AUTO)
+                delay(900)
+                FrameMeter.reset()
+                val t0 = System.nanoTime()
+                repeat(150) {
+                    pc.scrollBy(ScreenLength.zero(), ScreenLength.fromPixels(20.0), PanZoomController.SCROLL_BEHAVIOR_AUTO)
+                    delay(16)
+                }
+                val secs = (System.nanoTime() - t0) / 1e9
+                val m = FrameMeter.sample()
+                out.append(String.format(Locale.US, "%s: %.0f fps, GPU %.1f ms, UI %.1f ms\n", s.name, m.frames / secs, m.gpuMs, m.uiMs))
+            }
+        } finally {
+            UiPrefs.barsHidden = keepHidden
+            UiPrefs.calmGlass = keepCalm
+            pc.scrollTo(ScreenLength.zero(), ScreenLength.zero(), PanZoomController.SCROLL_BEHAVIOR_AUTO)
+        }
+        return out.toString() + "\nfps is how many frames per second the screen got while the page scrolled. 60 is smooth. The first and third line are the same setup: the gap between them is how much the numbers wobble. A short page makes the numbers meaningless."
+    }
+
+    private class PageSetup(val name: String, val hidden: Boolean, val calm: Boolean)
 }

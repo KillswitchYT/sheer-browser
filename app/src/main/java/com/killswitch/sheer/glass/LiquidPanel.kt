@@ -35,8 +35,8 @@ import com.kyant.shapes.RoundedRectangle
  * A panel of real library glass, for a group of rows.
  *
  * [overScene] is for panels that sit over the plain background scene (the Settings blocks). There the blur and the colour boost
- * change nothing you can see (the scene is a smooth gradient), but each is a separate full-size GPU pass, so only the lens, the
- * refraction, is kept. The Auto test measured it: 27 fps with the whole chain, 38 with the lens alone.
+ * change nothing you can see (the scene is a smooth gradient), and the blur is a full-size GPU pass of its own, so it is dropped. The
+ * lens (refraction) and the colour boost stay. The Auto test measured it: 35 fps with the whole chain, 42 to 46 without the blur.
  *
  * [UiPrefs.panelMode] is only for the Auto test: -1 as shipped, 0 the whole chain, 1 flat, 4 lens only, 6 lens and colour boost.
  */
@@ -53,7 +53,7 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
-    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) 4 else 0
+    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) 6 else 0
     val glass = if (mode == 1) {
         Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
     } else {

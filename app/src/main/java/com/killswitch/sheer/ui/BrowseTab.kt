@@ -90,6 +90,21 @@ fun BrowseTab(browser: Browser, active: Boolean) {
     val tab = browser.current
     // A page nobody can see stops drawing and stops waking the screen. The Auto test showed the hidden page costing frames in Settings.
     LaunchedEffect(active, tab?.session) { tab?.session?.setActive(active) }
+    // The page scroll test from Settings. Keyed on the request count, which only Settings changes, so nothing in the run restarts it.
+    LaunchedEffect(active, AutoTest.pageRequest, tab?.session) {
+        val s = tab?.session
+        if (active && s != null && AutoTest.pageRequest != AutoTest.pageHandled) {
+            AutoTest.pageHandled = AutoTest.pageRequest
+            browser.toast("Page scroll test running. Do not touch the screen.")
+            AutoTest.pageResult = try {
+                AutoTest.runPage(s)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "The test stopped: ${e.message}"
+            }
+        }
+    }
     var editing by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue("")) }
     // Find in page: the bar takes the place of the address bar while it is open.

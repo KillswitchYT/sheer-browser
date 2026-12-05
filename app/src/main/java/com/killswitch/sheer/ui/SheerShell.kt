@@ -89,6 +89,13 @@ fun SheerShell(browser: Browser, jump: Int) {
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The page scroll test runs in the Browse tab and leaves its text here.
+    LaunchedEffect(AutoTest.pageResult) {
+        AutoTest.pageResult?.let {
+            dialog = "Page scroll test" to it
+            AutoTest.pageResult = null
+        }
+    }
     val backdrop = rememberLayerBackdrop()
     // What the tab bar refracts: the same, but it draws nothing while a page scrolls and Calm glass is on.
     val barBackdrop = rememberBackdrop(backdrop) { drawBackdrop -> if (!(UiPrefs.calmGlass && UiPrefs.scrolling)) drawBackdrop() }
@@ -152,7 +159,7 @@ fun SheerShell(browser: Browser, jump: Int) {
             0 -> BrowseTab(browser, active)
             1 -> TabsTab(browser, pad, seen, onOpen = { switchTo(0) })
             2 -> DownloadsTab(browser, pad, seen, onOpen = { switchTo(0) })
-            else -> SettingsTab(browser, pad, seen, onNotice = { t, m -> dialog = t to m })
+            else -> SettingsTab(browser, pad, seen, onNotice = { t, m -> dialog = t to m }, onOpenBrowse = { switchTo(0) })
         }
     }
 

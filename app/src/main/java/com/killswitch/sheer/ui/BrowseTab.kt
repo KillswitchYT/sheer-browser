@@ -88,6 +88,8 @@ fun BrowseTab(browser: Browser, active: Boolean) {
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     val tab = browser.current
+    // A page nobody can see stops drawing and stops waking the screen. The Auto test showed the hidden page costing frames in Settings.
+    LaunchedEffect(active, tab?.session) { tab?.session?.setActive(active) }
     var editing by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue("")) }
     // Find in page: the bar takes the place of the address bar while it is open.

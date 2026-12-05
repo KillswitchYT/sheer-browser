@@ -43,9 +43,8 @@ object UiPrefs {
     /** Test: the big glass panels (Settings blocks, dialogs) are drawn as plain tinted shapes, to see what their glass costs the GPU. */
     var flatPanels by mutableStateOf(false)
 
-    /** Only the Auto test sets these two, for a few seconds: plain switches instead of glass ones, and no bottom bar. */
-    var flatControls by mutableStateOf(false)
-    var noBottomBar by mutableStateOf(false)
+    /** Only the Auto test sets this, for a few seconds: which way LiquidPanel builds its glass (see there). 0 is the real one. */
+    var panelMode by mutableStateOf(0)
 
     /** Test: the page on a SurfaceView, which the engine draws to faster but the glass cannot see. */
 

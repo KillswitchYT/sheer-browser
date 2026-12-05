@@ -25,10 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -128,17 +125,8 @@ internal fun ToggleRow(title: String, sub: String, on: Boolean, first: Boolean, 
             BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Spacer(Modifier.size(14.dp))
-        if (UiPrefs.flatControls) PlainSwitch(on, onChange) else LiquidToggle(selected = { on }, onSelect = onChange, backdrop = glassBackdrop())
+        LiquidToggle(selected = { on }, onSelect = onChange, backdrop = glassBackdrop())
     }
-}
-
-/** A plain switch with no glass, only used by the Auto test to see what the glass ones cost. */
-@Composable
-private fun PlainSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
-    Box(
-        Modifier.size(64.dp, 28.dp).clip(CircleShape).background(if (on) Aura.Accent else Aura.overlay(.2f)).pressable { onChange(!on) }.padding(2.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-    ) { Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White)) }
 }
 
 @Composable
@@ -398,14 +386,14 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
-                LinkRow(Ic.Clock, "Auto test (about 40 seconds)", false) {
+                LinkRow(Ic.Clock, "Auto test (about 30 seconds)", false) {
                     if (!testing) {
                         testing = true
                         browser.toast("Auto test running. Do not touch the screen.")
                         scope.launch {
-                            val r = runCatching { AutoTest.run(browser, listState) }.getOrElse { "The test stopped: ${it.message}" }
+                            val r = runCatching { AutoTest.run(listState) }.getOrElse { "The test stopped: ${it.message}" }
                             testing = false
-                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. Lower GPU and UI is better. The difference to Normal is what that part costs.")
+                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. The first and last line are the same build: the gap between them is how much the numbers wobble.")
                         }
                     }
                 }

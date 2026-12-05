@@ -1,5 +1,6 @@
 package com.killswitch.sheer.ui
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.CrashLog
 import com.killswitch.sheer.FrameMeter
+import com.killswitch.sheer.PlainTestActivity
 import com.killswitch.sheer.History
 import org.mozilla.geckoview.StorageController
 import androidx.compose.runtime.LaunchedEffect
@@ -386,6 +388,14 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
+                LinkRow(Ic.Clock, "Plain page test (finger, about 1 minute)", false) {
+                    val t = browser.current
+                    if (t == null || t.url.isBlank()) {
+                        browser.toast("Open a long web page in Browse first, like a Wikipedia article")
+                    } else {
+                        ctx.startActivity(Intent(ctx, PlainTestActivity::class.java).putExtra("url", t.url))
+                    }
+                }
                 LinkRow(Ic.Clock, "Page scroll test (about 20 seconds)", false) {
                     val t = browser.current
                     if (t == null || t.session == null || t.url.isBlank()) {

@@ -24,6 +24,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,8 +62,7 @@ private val THEMES = listOf("Match phone", "Dark", "Light")
 /** One grouped block: a panel of library glass behind the rows of one topic, rows split by hairlines. */
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    // Over the plain background scene only the rim bends anything, so only the rim gets the expensive glass.
-    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), rimOnly = true, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
+    LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
 }
 
 /** A heading and one quiet line, then the block of that section. */
@@ -123,8 +128,17 @@ internal fun ToggleRow(title: String, sub: String, on: Boolean, first: Boolean, 
             BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Spacer(Modifier.size(14.dp))
-        LiquidToggle(selected = { on }, onSelect = onChange, backdrop = glassBackdrop())
+        if (UiPrefs.flatControls) PlainSwitch(on, onChange) else LiquidToggle(selected = { on }, onSelect = onChange, backdrop = glassBackdrop())
     }
+}
+
+/** A plain switch with no glass, only used by the Auto test to see what the glass ones cost. */
+@Composable
+private fun PlainSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    Box(
+        Modifier.size(64.dp, 28.dp).clip(CircleShape).background(if (on) Aura.Accent else Aura.overlay(.2f)).pressable { onChange(!on) }.padding(2.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+    ) { Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White)) }
 }
 
 @Composable
@@ -243,8 +257,11 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { Column(Modifier.staggerIn(0, seen.add("set-head"))) { PageTitle("Settings", "Kept on this phone only") } }
 
         item {
@@ -381,6 +398,17 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
+                LinkRow(Ic.Clock, "Auto test (about 40 seconds)", false) {
+                    if (!testing) {
+                        testing = true
+                        browser.toast("Auto test running. Do not touch the screen.")
+                        scope.launch {
+                            val r = runCatching { AutoTest.run(browser, listState) }.getOrElse { "The test stopped: ${it.message}" }
+                            testing = false
+                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. Lower GPU and UI is better. The difference to Normal is what that part costs.")
+                        }
+                    }
+                }
                 LinkRow(Ic.Reload, "Reset smoothness counter", false) {
                     FrameMeter.reset()
                     onNotice("Counter reset", "Go to a page, scroll it for about ten seconds, then open Smoothness.")

@@ -80,6 +80,14 @@ object FrameMeter {
         display?.refreshRate?.let { if (it >= 30f) budgetMs = 1000.0 / it }
     }
 
+    /** The numbers so far, for the Auto test. */
+    class Sample(val frames: Int, val gpuMs: Double, val uiMs: Double)
+
+    fun sample(): Sample = synchronized(lock) {
+        val n = if (frames == 0) 1.0 else frames.toDouble()
+        Sample(frames, gpuMs / n, uiMs / n)
+    }
+
     fun report(): String = synchronized(lock) {
         if (frames == 0) {
             "Nothing counted yet. Tap Reset smoothness counter, scroll a page for about ten seconds, then open this again."

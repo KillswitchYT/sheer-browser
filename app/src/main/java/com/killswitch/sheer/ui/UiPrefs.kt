@@ -46,6 +46,9 @@ object UiPrefs {
     /** Only the Auto test sets this, for a few seconds: which way LiquidPanel builds its glass (see there). -1 is as shipped. */
     var panelMode by mutableStateOf(-1)
 
+    /** The big Settings blocks use the real lens instead of the painted look. Off by default: the real lens costs frames. */
+    var realBlockGlass by mutableStateOf(false)
+
     /** Test: the page on a SurfaceView, which the engine draws to faster but the glass cannot see. */
 
     /** Test: ask Android to run Sheer at 60 Hz. */

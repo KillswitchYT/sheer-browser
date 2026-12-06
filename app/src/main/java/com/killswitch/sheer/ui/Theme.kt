@@ -139,7 +139,9 @@ fun Modifier.staggerIn(index: Int, play: Boolean = true): Modifier {
     LaunchedEffect(arrival) {
         val again = handled != -1                       // an arrival after the first one: greet the person again
         handled = arrival
-        if (first || again) { p.snapTo(0f); delay(index * 55L); p.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+        // A short wait that grows with the position only for the first screenful. Rows further down are built while you scroll, and
+        // they used to wait 55 ms times their place in the list (over a second for the 20th tab) before showing at all.
+        if (first || again) { p.snapTo(0f); delay(index.coerceAtMost(7) * 35L); p.animateTo(1f, tween(if (index > 7) 140 else 200, easing = FastOutSlowInEasing)) }
     }
     return this.graphicsLayer { alpha = p.value; translationY = (1f - p.value) * 24.dp.toPx() }
 }

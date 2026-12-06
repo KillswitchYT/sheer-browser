@@ -16,6 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.ui.Aura
@@ -34,11 +41,13 @@ import com.kyant.shapes.RoundedRectangle
 /**
  * A panel of real library glass, for a group of rows.
  *
- * [overScene] is for panels that sit over the plain background scene (the Settings blocks). There the blur and the colour boost
- * change nothing you can see (the scene is a smooth gradient), and the blur is a full-size GPU pass of its own, so it is dropped. The
- * lens (refraction) and the colour boost stay. The Auto test measured it: 35 fps with the whole chain, 42 to 46 without the blur.
+ * [overScene] is for panels that sit over the plain background scene (the Settings blocks). Even with only the lens left, a big
+ * block costs the GPU a full-size pass every frame while it scrolls (42 to 46 fps in the Auto test, 57 flat). So those blocks are
+ * painted instead: the tint, a soft band along the inside of the edge where the lens would bend the background, and the library's own
+ * highlight line, all plain shapes. [UiPrefs.realBlockGlass] brings the real lens back for them.
  *
- * [UiPrefs.panelMode] is only for the Auto test: -1 as shipped, 0 the whole chain, 1 flat, 4 lens only, 6 lens and colour boost.
+ * [UiPrefs.panelMode] is only for the Auto test: -1 as shipped, 0 the whole chain, 1 flat, 4 lens only, 6 lens and colour boost,
+ * 7 painted.
  */
 @Composable
 fun LiquidPanel(
@@ -53,9 +62,11 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
-    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) 6 else 0
+    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 7) else 0
     val glass = if (mode == 1) {
         Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
+    } else if (mode == 7) {
+        Modifier.paintedGlass(corner, containerColor, isLightTheme)
     } else {
         Modifier.drawBackdrop(
             backdrop = backdrop,
@@ -77,6 +88,33 @@ fun LiquidPanel(
     Column(
         modifier.then(glass).padding(contentPadding),
         content = content,
+    )
+}
+
+/**
+ * The look of a glass block drawn with plain shapes and no GPU effect pass: the tint, a soft band along the inside of the edge (where
+ * the lens bends the background), and the library's plain highlight, a 0.5 dp white line at 38% added to what is below.
+ */
+private fun Modifier.paintedGlass(corner: Dp, tint: Color, light: Boolean): Modifier = drawBehind {
+    val r = corner.toPx()
+    drawRoundRect(tint, cornerRadius = CornerRadius(r))
+    val edge = if (light) Color.Black else Color.White
+    val band = 6f.dp.toPx()
+    drawRoundRect(
+        brush = Brush.verticalGradient(listOf(edge.copy(0.07f), edge.copy(0.02f), edge.copy(0.05f))),
+        topLeft = Offset(band / 2f, band / 2f),
+        size = Size(size.width - band, size.height - band),
+        cornerRadius = CornerRadius((r - band / 2f).coerceAtLeast(0f)),
+        style = Stroke(band),
+    )
+    val w = 0.5f.dp.toPx().coerceAtLeast(1f)
+    drawRoundRect(
+        color = Color.White.copy(0.38f),
+        topLeft = Offset(w / 2f, w / 2f),
+        size = Size(size.width - w, size.height - w),
+        cornerRadius = CornerRadius((r - w / 2f).coerceAtLeast(0f)),
+        style = Stroke(w),
+        blendMode = BlendMode.Plus,
     )
 }
 

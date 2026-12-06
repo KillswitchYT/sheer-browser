@@ -244,6 +244,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var testHide by remember { mutableStateOf(UiPrefs.testHide) }
     var flatPanels by remember { mutableStateOf(UiPrefs.flatPanels) }
     var fastPage by remember { mutableStateOf(Settings.fastPage(ctx)) }
+    var realBlocks by remember { mutableStateOf(Settings.realBlocks(ctx)) }
     var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
@@ -281,6 +282,9 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
             Section(2, seen, "Performance", "Switches for finding what makes scrolling heavy. Then Smoothness in About shows the result.") {
                 ToggleRow("Fast page drawing", "Stops the engine from reporting the screen to its compositor after every frame, which made the app wait each time. Nothing changes on screen. Takes effect after you swipe Sheer away and open it again. Turn off if pages go blank.", fastPage, true) {
                     fastPage = it; Settings.flag(ctx, "fastpage", it)
+                }
+                ToggleRow("Real glass on the big blocks", "The blocks in this screen are drawn with plain shapes that look almost the same and scroll smoothly. Turn this on for the real refraction, which makes this screen lag.", realBlocks, false) {
+                    realBlocks = it; Settings.flag(ctx, "realblocks", it); UiPrefs.realBlockGlass = it
                 }
                 ToggleRow("Skip hidden background", "Does not paint the glass background where a page already covers the whole screen. Nothing changes on screen.", skipHid, false) {
                     skipHid = it; Settings.flag(ctx, "skiphid", it); UiPrefs.skipHidden = it

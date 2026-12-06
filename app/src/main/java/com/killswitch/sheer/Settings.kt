@@ -42,6 +42,9 @@ object Settings {
     /** Do not paint the glass background where the page covers the whole screen. No visible change, less for the GPU. On by default. */
     fun skipHidden(c: Context) = int(c, "skiphid", 1) == 1
 
+    /** Settings blocks with the real glass lens instead of the painted look. */
+    fun realBlocks(c: Context) = int(c, "realblocks", 0) == 1
+
     /** Pages stop reporting the surface to the engine after every frame (see GeckoTexture.kt). On by default. */
     fun fastPage(c: Context) = int(c, "fastpage", 1) == 1
 

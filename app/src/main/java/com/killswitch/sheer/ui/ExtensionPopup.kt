@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.killswitch.sheer.dropPerFrameSurfaceReport
 import com.killswitch.sheer.Extensions
 import com.killswitch.sheer.glass.LiquidPanel
 import com.kyant.backdrop.Backdrop
@@ -57,6 +58,7 @@ fun ExtensionPopupSheet(backdrop: Backdrop, popup: Extensions.Popup) {
                 factory = { ctx ->
                     GeckoView(ctx).also {
                         it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                        it.dropPerFrameSurfaceReport()
                         it.setSession(popup.session)
                     }
                 },

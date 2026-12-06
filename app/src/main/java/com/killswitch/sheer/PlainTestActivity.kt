@@ -20,8 +20,8 @@ import java.util.Locale
 
 /**
  * A bare engine view in a window of its own: no Compose, no glass, nothing of Sheer's layers. It loads the page that is open in Sheer
- * and lets you scroll it with your finger, once on a SurfaceView (what Firefox uses) and once on a TextureView (what Sheer uses, so the
- * glass bars can bend the page). Only for finding out which of the two is the cost. Not part of the browser you use.
+ * and lets you scroll it with your finger, once on a TextureView as the engine ships it and once with the per-frame surface report
+ * dropped (see GeckoTexture.kt). Only for comparing the two. Not part of the browser you use.
  */
 class PlainTestActivity : Activity() {
     private lateinit var holder: FrameLayout
@@ -29,7 +29,7 @@ class PlainTestActivity : Activity() {
     private lateinit var switchButton: Button
     private var view: GeckoView? = null
     private var session: GeckoSession? = null
-    private var surface = true
+    private var fixed = false
     private var note = "starting"
     private val handler = Handler(Looper.getMainLooper())
 
@@ -37,11 +37,10 @@ class PlainTestActivity : Activity() {
         override fun run() {
             val s = FrameMeter.sample()
             FrameMeter.reset()
-            val mode = if (surface) {
-                "SurfaceView, like Firefox. The window gets no frames from it, so there is no number: judge by feel."
-            } else {
-                String.format(Locale.US, "TextureView, like Sheer: %d frames a second, GPU %.1f ms", s.frames, s.gpuMs)
-            }
+            val mode = String.format(
+                Locale.US, "TextureView %s: %d frames a second, GPU %.1f ms",
+                if (fixed) "with the fix" else "as the engine ships it", s.frames, s.gpuMs,
+            )
             status.text = "$mode\nPage: $note"
             handler.postDelayed(this, 1000)
         }
@@ -66,7 +65,7 @@ class PlainTestActivity : Activity() {
             setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
         }
         root.addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
-        switchButton = Button(this).apply { setOnClickListener { show(!surface) } }
+        switchButton = Button(this).apply { setOnClickListener { show(!fixed) } }
         val close = Button(this).apply {
             text = "Close"
             setOnClickListener { finish() }
@@ -93,17 +92,18 @@ class PlainTestActivity : Activity() {
         s.open(Gecko.runtime(this))
         s.loadUri(intent.getStringExtra("url") ?: "about:blank")
         session = s
-        show(true)
+        show(false)
     }
 
-    private fun show(useSurface: Boolean) {
-        surface = useSurface
+    private fun show(withFix: Boolean) {
+        fixed = withFix
         view?.let {
             it.releaseSession()
             holder.removeView(it)
         }
         val v = GeckoView(this)
-        v.setViewBackend(if (useSurface) GeckoView.BACKEND_SURFACE_VIEW else GeckoView.BACKEND_TEXTURE_VIEW)
+        v.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+        if (withFix) v.dropPerFrameSurfaceReport(force = true)
         holder.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         session?.let {
             v.setSession(it)
@@ -111,7 +111,7 @@ class PlainTestActivity : Activity() {
             it.setFocused(true)
         }
         view = v
-        switchButton.text = if (useSurface) "Switch to TextureView (like Sheer)" else "Switch to SurfaceView (like Firefox)"
+        switchButton.text = if (withFix) "Switch to: as the engine ships it" else "Switch to: with the fix"
     }
 
     override fun onStart() {

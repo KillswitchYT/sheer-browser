@@ -42,6 +42,9 @@ object Settings {
     /** Do not paint the glass background where the page covers the whole screen. No visible change, less for the GPU. On by default. */
     fun skipHidden(c: Context) = int(c, "skiphid", 1) == 1
 
+    /** Pages stop reporting the surface to the engine after every frame (see GeckoTexture.kt). On by default. */
+    fun fastPage(c: Context) = int(c, "fastpage", 1) == 1
+
     /** Test: hide the bars while a page scrolls, to see whether the glass costs anything at all. Off by default. */
     fun testHide(c: Context) = int(c, "testhide", 0) == 1
 

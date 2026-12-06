@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.killswitch.sheer.dropPerFrameSurfaceReport
 import com.killswitch.sheer.BTab
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.UrlInput
@@ -375,6 +376,7 @@ private fun GeckoPage(browser: Browser, tab: BTab, modifier: Modifier) {
         factory = { c ->
             GeckoView(c).also {
                 it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                it.dropPerFrameSurfaceReport()
                 it.coverUntilFirstPaint(ink)
                 browser.view = it
             }

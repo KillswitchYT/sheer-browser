@@ -243,6 +243,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var skipHid by remember { mutableStateOf(UiPrefs.skipHidden) }
     var testHide by remember { mutableStateOf(UiPrefs.testHide) }
     var flatPanels by remember { mutableStateOf(UiPrefs.flatPanels) }
+    var fastPage by remember { mutableStateOf(Settings.fastPage(ctx)) }
     var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
@@ -278,7 +279,10 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
 
         item {
             Section(2, seen, "Performance", "Switches for finding what makes scrolling heavy. Then Smoothness in About shows the result.") {
-                ToggleRow("Skip hidden background", "Does not paint the glass background where a page already covers the whole screen. Nothing changes on screen.", skipHid, true) {
+                ToggleRow("Fast page drawing", "Stops the engine from reporting the screen to its compositor after every frame, which made the app wait each time. Nothing changes on screen. Takes effect after you swipe Sheer away and open it again. Turn off if pages go blank.", fastPage, true) {
+                    fastPage = it; Settings.flag(ctx, "fastpage", it)
+                }
+                ToggleRow("Skip hidden background", "Does not paint the glass background where a page already covers the whole screen. Nothing changes on screen.", skipHid, false) {
                     skipHid = it; Settings.flag(ctx, "skiphid", it); UiPrefs.skipHidden = it
                 }
                 ToggleRow("Calm glass while scrolling", "While a page moves, the bars stop bending it and bring the bend back when it rests.", calm, false) {
@@ -388,7 +392,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
                 LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
                 LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
-                LinkRow(Ic.Clock, "Plain page test (finger, about 1 minute)", false) {
+                LinkRow(Ic.Clock, "Plain page test (finger, stock against fix)", false) {
                     val t = browser.current
                     if (t == null || t.url.isBlank()) {
                         browser.toast("Open a long web page in Browse first, like a Wikipedia article")

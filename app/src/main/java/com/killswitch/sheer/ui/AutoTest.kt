@@ -82,14 +82,20 @@ object AutoTest {
                 pc.scrollTo(ScreenLength.zero(), ScreenLength.zero(), PanZoomController.SCROLL_BEHAVIOR_AUTO)
                 delay(900)
                 FrameMeter.reset()
+                UiSampler.start()
                 val t0 = System.nanoTime()
                 repeat(150) {
                     pc.scrollBy(ScreenLength.zero(), ScreenLength.fromPixels(20.0), PanZoomController.SCROLL_BEHAVIOR_AUTO)
                     delay(16)
                 }
                 val secs = (System.nanoTime() - t0) / 1e9
+                val u = UiSampler.stop()
                 val m = FrameMeter.sample()
                 out.append(String.format(Locale.US, "%s: %.0f fps, GPU %.1f ms, UI %.1f ms\n", s.name, m.frames / secs, m.gpuMs, m.uiMs))
+                out.append("UI thread: ").append(u.line()).append('\n')
+                // The method list only for the first setup: it is the one that is as shipped.
+                if (s === setups.first()) out.append("Busiest methods:\n").append(u.top(8)).append('\n')
+                out.append('\n')
             }
         } finally {
             UiPrefs.barsHidden = keepHidden

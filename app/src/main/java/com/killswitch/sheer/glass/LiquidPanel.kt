@@ -48,7 +48,7 @@ import com.kyant.shapes.RoundedRectangle
  * highlight line, all plain shapes. [UiPrefs.realBlockGlass] brings the real lens back for them.
  *
  * [UiPrefs.panelMode] is only for the Auto test: -1 as shipped, 0 the whole chain, 1 flat, 4 lens only, 6 lens and colour boost,
- * 7 painted with the soft inner band (0.1.54, laggy on the owner's phone), 8 flat plus a thin edge (what the Settings blocks use now).
+ * 7 painted with the soft inner band (0.1.54, laggy on the owner's phone), 8 flat plus a thin edge (0.1.56; the owner still felt a difference against flat, so the Settings blocks are plain flat now, mode 1).
  */
 @Composable
 fun LiquidPanel(
@@ -63,7 +63,7 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
-    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 8) else 0
+    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 1) else 0
     val glass = if (mode == 1) {
         Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
     } else if (mode == 8) {

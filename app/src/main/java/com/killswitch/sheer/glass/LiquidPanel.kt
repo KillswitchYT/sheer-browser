@@ -4,7 +4,6 @@
 package com.killswitch.sheer.glass
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,11 +43,11 @@ import com.kyant.shapes.RoundedRectangle
  *
  * [overScene] is for panels that sit over the plain background scene (the Settings blocks). Even with only the lens left, a big
  * block costs the GPU a full-size pass every frame while it scrolls (42 to 46 fps in the Auto test, 57 flat). So those blocks are
- * painted instead: the tint, a soft band along the inside of the edge where the lens would bend the background, and the library's own
- * highlight line, all plain shapes. [UiPrefs.realBlockGlass] brings the real lens back for them.
+ * painted instead, as a copy of what the real glass shows on this scene (see [paintedGlass]). [UiPrefs.realBlockGlass] brings the
+ * real lens back for them.
  *
  * [UiPrefs.panelMode] is only for the Auto test: -1 as shipped, 0 the whole chain, 1 flat, 4 lens only, 6 lens and colour boost,
- * 7 painted with the soft inner band (0.1.54, laggy on the owner's phone), 8 flat plus a thin edge (0.1.56; the owner still felt a difference against flat, so the Settings blocks are plain flat now, mode 1).
+ * 7 the painted copy of the real glass (what the Settings blocks use).
  */
 @Composable
 fun LiquidPanel(
@@ -63,15 +62,11 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
-    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 1) else 0
+    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 7) else 0
     val glass = if (mode == 1) {
         Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
-    } else if (mode == 8) {
-        // Built exactly like the flat panel (a clip and a fill, the only thing the owner found smooth) plus one thin bright edge.
-        val shape = RoundedCornerShape(corner)
-        Modifier.clip(shape).background(containerColor).border(0.5.dp, Color.White.copy(0.35f), shape)
     } else if (mode == 7) {
-        Modifier.paintedGlass(corner, containerColor, isLightTheme)
+        Modifier.paintedGlass(corner, isLightTheme)
     } else {
         Modifier.drawBackdrop(
             backdrop = backdrop,
@@ -97,28 +92,26 @@ fun LiquidPanel(
 }
 
 /**
- * The look of a glass block drawn with plain shapes and no GPU effect pass: the tint, a soft band along the inside of the edge (where
- * the lens bends the background), and the library's plain highlight, a 0.5 dp white line at 38% added to what is below.
+ * The real glass of a Settings block, drawn with two plain shapes and no GPU effect pass. Worked out from the library's own source
+ * (backdrop 2.0.1) and a numeric model of what it does to this scene (tools/glass_model.py in the notes of HANDOFF.md section 16):
+ *  - What shows through the block is the plain scene (graphite, nearly no colour). The lens bends it by under 2 levels of 255 and the
+ *    colour boost shifts it a few levels, so the block interior is the scene seen through a tint. The tints below are the flat tint
+ *    moved to the colour that makes it match the real glass (mean difference under 1 level of 255, worst pixel about 2).
+ *  - The library's plain highlight is a 4 px stroke centred on the edge, kept only inside the shape (so a 2 px line along the inner
+ *    edge), white at 38% and added to what is below (BlendMode.Plus).
+ *  - Not copied: the library's soft drop shadow (black 10%, blur 24 dp). On the dark scene it changes under 2 levels, so it cannot be seen.
  */
-private fun Modifier.paintedGlass(corner: Dp, tint: Color, light: Boolean): Modifier = drawBehind {
+private fun Modifier.paintedGlass(corner: Dp, light: Boolean): Modifier = drawBehind {
     val r = corner.toPx()
+    val tint = if (light) Color(0xFFFFFFFE).copy(0.6f) else Color(0xFF0F121A).copy(0.4f)
     drawRoundRect(tint, cornerRadius = CornerRadius(r))
-    val edge = if (light) Color.Black else Color.White
-    val band = 6f.dp.toPx()
+    val band = kotlin.math.ceil(0.5f.dp.toPx()).coerceAtLeast(1f)
     drawRoundRect(
-        brush = Brush.verticalGradient(listOf(edge.copy(0.07f), edge.copy(0.02f), edge.copy(0.05f))),
+        color = Color.White.copy(0.38f),
         topLeft = Offset(band / 2f, band / 2f),
         size = Size(size.width - band, size.height - band),
         cornerRadius = CornerRadius((r - band / 2f).coerceAtLeast(0f)),
         style = Stroke(band),
-    )
-    val w = 0.5f.dp.toPx().coerceAtLeast(1f)
-    drawRoundRect(
-        color = Color.White.copy(0.38f),
-        topLeft = Offset(w / 2f, w / 2f),
-        size = Size(size.width - w, size.height - w),
-        cornerRadius = CornerRadius((r - w / 2f).coerceAtLeast(0f)),
-        style = Stroke(w),
         blendMode = BlendMode.Plus,
     )
 }

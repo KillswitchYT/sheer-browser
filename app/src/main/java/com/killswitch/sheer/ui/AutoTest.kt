@@ -25,11 +25,10 @@ object AutoTest {
     suspend fun run(list: LazyListState): String {
         val keepFlat = UiPrefs.flatPanels
         val setups = listOf(
-            Setup("Flat (as shipped)", 1),
-            Setup("Flat plus thin edge", 8),
-            Setup("Old painted, with the inner band", 7),
+            Setup("Painted copy of the real glass (as shipped)", 7),
+            Setup("Flat", 1),
             Setup("Real lens and colour boost", 6),
-            Setup("Flat again", 1),
+            Setup("Painted copy again", 7),
         )
         val out = StringBuilder()
         try {

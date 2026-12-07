@@ -43,6 +43,21 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     /** When the page process last stopped under this tab, to tell a one-off from a loop. */
     var lastStop = 0L
 
+    /** Stays the same across restarts (the id does not). Names the file where this tab's page state is kept. */
+    var key = java.util.UUID.randomUUID().toString().take(8)
+
+    /** What the engine last said about this page: back list, scroll position, text typed in forms. It brings the page back the way it was. */
+    var live: GeckoSession.SessionState? = null
+
+    /** True when [live] has changed since it was written to disk. */
+    var stateDirty = false
+
+    /** True from the moment the engine is told to load until the first real address comes back. The engine's own first blank page is not the tab's address then. */
+    var waiting = false
+
+    /** The last real web address this tab was on. The fallback when a blank one would be written down. */
+    var good = ""
+
     /** What the engine says about translating this page. Null until it has looked at the page. */
     var translation by mutableStateOf<PageTranslation?>(null)
     var translateBusy by mutableStateOf(false)
@@ -60,12 +75,38 @@ class Browser(private val app: Context) {
 
     /** True while the app is on screen. Set by the activity. A page process that stops while the app is away is not a crash. */
     var foreground = true
+        set(v) {
+            if (!v && field) leftAt = SystemClock.elapsedRealtime()
+            field = v
+        }
+    private var leftAt = 0L
 
-    /** The app came back to the front: load the page again if Android took its process away meanwhile. */
+    /**
+     * The app came back to the front: load the page again if Android took its process away meanwhile, and if the page is still alive
+     * make it draw again, because its picture may have been emptied while the app was out of sight (that is the black page).
+     */
     fun resume() {
+        val away = if (!foreground && leftAt != 0L) SystemClock.elapsedRealtime() - leftAt else 0L
         foreground = true
         val t = current ?: return
-        if (t.session == null && !t.crashed && t.url.isNotEmpty()) ensure(t)
+        if (t.session == null) {
+            if (!t.crashed && t.url.isNotEmpty()) {
+                ensure(t)
+                if (away >= 90_000) CrashLog.event(app, "back after ${away / 1000} s: the page had gone, loaded again")
+            }
+        } else if (away > 0) wake(away)
+    }
+
+    /** Asks the engine to draw the page again now, a moment later and once more after that (the view may not be laid out on the first go). */
+    private fun wake(away: Long) {
+        var seen = false
+        val go = Runnable { if (view?.repaintSurface() == true) seen = true }
+        main.post(go)
+        main.postDelayed(go, 350)
+        main.postDelayed({
+            go.run()
+            if (away >= 90_000) CrashLog.event(app, "back after ${away / 1000} s: page alive, repaint asked, surface ${if (seen) "there" else "not found"}")
+        }, 1200)
     }
 
     /** The view currently showing a page, so a session can be let go of before it is closed. */
@@ -87,6 +128,11 @@ class Browser(private val app: Context) {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** Writes the saved page states off the main thread. Daemon thread, and nothing may escape it. */
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "sheer-tabstate").apply { isDaemon = true } }
+    private val stateDir get() = java.io.File(app.filesDir, "tabstate")
+    private var lastSaved = ""
+
     init {
         restore()
         current?.let { if (it.url.isNotEmpty()) ensure(it) } // the tab that was open last time shows its page straight away
@@ -100,7 +146,11 @@ class Browser(private val app: Context) {
                 val a = o.getJSONArray("t")
                 for (i in 0 until a.length()) {
                     val t = a.getJSONObject(i)
-                    tabs.add(BTab(nextId++, t.optString("u"), t.optString("n")))
+                    val bt = BTab(nextId++, t.optString("u"), t.optString("n"))
+                    val k = t.optString("k").filter { it.isLetterOrDigit() }.take(16)
+                    if (k.isNotEmpty()) bt.key = k
+                    if (UrlInput.isWeb(bt.url)) bt.good = bt.url
+                    tabs.add(bt)
                 }
                 if (tabs.isNotEmpty()) selectedId = tabs[o.optInt("s", 0).coerceIn(0, tabs.size - 1)].id
             }
@@ -126,9 +176,61 @@ class Browser(private val app: Context) {
     fun save() {
         val keep = tabs.filter { !it.incognito } // private tabs are never written down
         val a = JSONArray()
-        keep.forEach { a.put(JSONObject().put("u", it.url).put("n", it.title)) }
+        keep.forEach { a.put(JSONObject().put("u", UrlInput.keepAddress(it.url, it.good)).put("n", it.title).put("k", it.key)) }
         val s = keep.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-        Settings.setStr(app, "tabs", JSONObject().put("t", a).put("s", s).toString())
+        val json = JSONObject().put("t", a).put("s", s).toString()
+        if (json != lastSaved) {
+            lastSaved = json
+            Settings.setStr(app, "tabs", json)
+        }
+        saveStates(keep)
+    }
+
+    /** Writes the page state (back list, scroll position, form text) of every tab that changed, and removes the files of tabs that are gone. */
+    private fun saveStates(keep: List<BTab>) {
+        val writes = ArrayList<Pair<String, String>>()
+        for (t in keep) {
+            if (!t.stateDirty) continue
+            t.stateDirty = false
+            val text: String? = t.live?.toString()
+            if (!text.isNullOrEmpty()) writes.add(t.key to text)
+        }
+        val alive = keep.map { it.key }.toSet()
+        io.execute {
+            try {
+                val dir = stateDir
+                dir.mkdirs()
+                for ((k, text) in writes) {
+                    val tmp = java.io.File(dir, "$k.tmp")
+                    tmp.writeText(text)
+                    tmp.renameTo(java.io.File(dir, "$k.json"))
+                }
+                dir.listFiles()?.forEach { f -> if (f.name.removeSuffix(".json") !in alive) f.delete() }
+            } catch (e: Throwable) {
+                // a page state that could not be written only means that page loads from its address next time
+            }
+        }
+    }
+
+    /** The state to bring this tab back with: what the engine last reported, else what was written to disk before the app stopped. */
+    private fun stateFor(t: BTab): GeckoSession.SessionState? {
+        t.live?.let { if (it.size > 0) return it }
+        return try {
+            val f = java.io.File(stateDir, t.key + ".json")
+            val text = if (f.isFile) f.readText() else return null
+            val st = GeckoSession.SessionState.fromString(text) ?: return null
+            if (st.size > 0) st else null
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** Forget the saved page state, so the tab loads from its address (a typed address, a page that keeps stopping). */
+    private fun forgetState(t: BTab) {
+        t.live = null
+        t.stateDirty = false
+        val name = t.key + ".json"
+        io.execute { try { java.io.File(stateDir, name).delete() } catch (e: Throwable) {} }
     }
 
     fun newTab(url: String? = null, incognito: Boolean = false, from: BTab? = null): BTab {
@@ -144,6 +246,7 @@ class Browser(private val app: Context) {
     /** A new tab whose session goes back to the engine, which loads the page into it (an extension opening a page). */
     fun sessionForNewTab(uri: String, incognito: Boolean): GeckoSession {
         val nt = BTab(nextId++, uri, "", incognito)
+        nt.waiting = true
         val ns = makeSession(incognito)
         attach(nt, ns)
         nt.session = ns
@@ -248,7 +351,13 @@ class Browser(private val app: Context) {
         s.open(Gecko.runtime(app))
         if (t.desktop) applyDesktop(s, true)
         t.session = s
-        if (t.url.isNotEmpty()) s.loadUri(t.url)
+        if (t.url == "about:blank" && t.good.isNotEmpty()) t.url = t.good
+        if (t.url.isNotEmpty()) {
+            t.waiting = true
+            // Bring the page back the way it was (back list, scroll position) when the engine's last report is known; else load the address.
+            val state = if (t.incognito) null else stateFor(t)
+            if (state != null) s.restoreState(state) else s.loadUri(t.url)
+        }
         return s
     }
 
@@ -278,7 +387,9 @@ class Browser(private val app: Context) {
         val url = UrlInput.resolve(input, UrlInput.ENGINES[Settings.engine(app)]) ?: return
         val had = t.session != null
         t.url = url
+        t.good = if (UrlInput.isWeb(url)) url else ""
         t.title = ""
+        forgetState(t) // a typed address must not be answered with the old page's saved state
         val s = ensure(t)
         if (had) s.loadUri(url)
         scheduleSave()
@@ -300,6 +411,7 @@ class Browser(private val app: Context) {
     /** After the page process died: throw the session away and build a fresh one on the same address. */
     fun recover(t: BTab) {
         dispose(t)
+        forgetState(t) // a plain load of the address, in case the saved state is what keeps stopping it
         t.crashed = false
         t.loading = false
         t.progress = 0
@@ -328,6 +440,7 @@ class Browser(private val app: Context) {
             if (t.id != selectedId) return@post // a background tab loads again when it is shown
             if (!foreground) return@post // the app is away: resume() brings the page back
             if (repeat) {
+                forgetState(t)
                 if (!killed) t.crashed = true // repeated kills in front stay quiet, the person can reload by hand
             } else if (t.url.isNotEmpty()) ensure(t)
         }
@@ -369,7 +482,15 @@ class Browser(private val app: Context) {
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
-                if (url != null) { t.url = url; scheduleSave() }
+                if (url != null) {
+                    if (UrlInput.ignoreBlank(url, t.url, t.waiting)) return // the engine's own first blank page, not where the person is
+                    if (url != "about:blank") {
+                        t.waiting = false
+                        if (UrlInput.isWeb(url)) t.good = url
+                    }
+                    t.url = url
+                    scheduleSave()
+                }
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { t.canBack = canGoBack }
@@ -378,6 +499,7 @@ class Browser(private val app: Context) {
             // A link that opens a new window (target=_blank, window.open): it becomes a new tab. Gecko opens the session we hand back.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 val nt = BTab(nextId++, uri, "", t.incognito)
+                nt.waiting = true
                 nt.openerId = t.id
                 val ns = makeSession(t.incognito)
                 attach(nt, ns)
@@ -394,6 +516,16 @@ class Browser(private val app: Context) {
                 t.media.clear()
             }
             override fun onPageStop(session: GeckoSession, success: Boolean) { t.loading = false; t.progress = 0 }
+            override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
+                if (t.incognito) return // private tabs keep nothing
+                val n = sessionState.size
+                if (n == 0) return
+                val at = sessionState[sessionState.currentIndex.coerceIn(0, n - 1)].uri
+                if (at == null || at == "about:blank") return // the engine's own first blank page is not worth restoring
+                t.live = sessionState
+                t.stateDirty = true
+                scheduleSave()
+            }
             override fun onProgressChange(session: GeckoSession, progress: Int) { t.progress = progress }
             override fun onSecurityChange(session: GeckoSession, securityInfo: GeckoSession.ProgressDelegate.SecurityInformation) {
                 t.secure = securityInfo.isSecure

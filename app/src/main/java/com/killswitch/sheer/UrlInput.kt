@@ -46,4 +46,17 @@ object UrlInput {
 
     /** Only web addresses may be opened from outside the app (a link tapped in another app). */
     fun isWeb(url: String?): Boolean = url != null && WEB.matches(url.trim())
+
+    private fun blank(u: String?): Boolean = u == null || u.isEmpty() || u == "about:blank"
+
+    /**
+     * The engine opens every new page on an empty about:blank of its own and only then loads the address it was given (Mozilla bug
+     * 1447406; Firefox for Android ignores it too). While a tab is waiting for its real page, that blank must not replace the address,
+     * or a tab that is left (or killed) before the page arrives is saved as about:blank for good.
+     */
+    fun ignoreBlank(incoming: String?, current: String, waiting: Boolean): Boolean =
+        waiting && incoming == "about:blank" && !blank(current)
+
+    /** What to write down for a tab: its address, unless that is a blank one and a real page was seen before. */
+    fun keepAddress(url: String, lastReal: String): String = if (blank(url) && !blank(lastReal)) lastReal else url
 }

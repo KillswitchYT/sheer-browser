@@ -19,12 +19,38 @@ fun GeckoView.dropPerFrameSurfaceReport(force: Boolean = false) {
     for (i in 0 until childCount) {
         val tv = getChildAt(i) as? TextureView ?: continue
         val engine = tv.surfaceTextureListener ?: return
-        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = engine.onSurfaceTextureAvailable(surface, width, height)
-            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = engine.onSurfaceTextureSizeChanged(surface, width, height)
-            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = engine.onSurfaceTextureDestroyed(surface)
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
-        }
+        tv.surfaceTextureListener = QuietTextureListener(engine)
         return
     }
+}
+
+/** The listener that sits in front of the engine's own one and drops only the per-frame update. [engine] is kept so a repaint can still be asked for by hand. */
+private class QuietTextureListener(val engine: TextureView.SurfaceTextureListener) : TextureView.SurfaceTextureListener {
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = engine.onSurfaceTextureAvailable(surface, width, height)
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = engine.onSurfaceTextureSizeChanged(surface, width, height)
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = engine.onSurfaceTextureDestroyed(surface)
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+}
+
+/**
+ * Tells the engine once, by hand, what it used to be told after every frame: "here is the surface". The engine then makes the page
+ * draw a new frame into it. A page that is not changing makes no frames by itself, so when the app comes back after a while and
+ * Android has emptied the TextureView meanwhile, nothing would ever refill it and the page shows black until a reload. Returns
+ * whether there was a surface to announce. Never throws.
+ */
+fun GeckoView.repaintSurface(): Boolean {
+    try {
+        for (i in 0 until childCount) {
+            val tv = getChildAt(i) as? TextureView ?: continue
+            val st = tv.surfaceTexture ?: return false
+            if (tv.width <= 0 || tv.height <= 0) return false
+            val l = tv.surfaceTextureListener ?: return false
+            val engine = (l as? QuietTextureListener)?.engine ?: l
+            engine.onSurfaceTextureUpdated(st)
+            return true
+        }
+    } catch (e: Throwable) {
+        return false
+    }
+    return false
 }

@@ -257,6 +257,16 @@ fun main() {
     check("blank page shows nothing", UrlInput.host("") == "" && UrlInput.host("about:blank") == "")
     check("a non web address is shown whole", UrlInput.host("about:reader?url=x") == "about:reader?url=x")
 
+    section("address bar: the engine's own first blank page")
+    check("blank while waiting is ignored", UrlInput.ignoreBlank("about:blank", "https://a.com/x", true))
+    check("blank when not waiting is kept (a page may really go there)", !UrlInput.ignoreBlank("about:blank", "https://a.com/x", false))
+    check("a real address while waiting is kept", !UrlInput.ignoreBlank("https://b.com", "https://a.com/x", true))
+    check("a null address is not a blank", !UrlInput.ignoreBlank(null, "https://a.com/x", true))
+    check("waiting with nothing to protect keeps the blank", !UrlInput.ignoreBlank("about:blank", "", true) && !UrlInput.ignoreBlank("about:blank", "about:blank", true))
+    check("a blank is never written over a real address", UrlInput.keepAddress("about:blank", "https://a.com") == "https://a.com" && UrlInput.keepAddress("", "https://a.com") == "https://a.com")
+    check("a real address is written as it is", UrlInput.keepAddress("https://b.com", "https://a.com") == "https://b.com")
+    check("a blank with nothing earlier stays blank", UrlInput.keepAddress("about:blank", "") == "about:blank")
+
     section("links from other apps")
     check("web links are allowed in", UrlInput.isWeb("https://example.com") && UrlInput.isWeb("http://example.com/a"))
     check("anything else is refused", !UrlInput.isWeb("javascript:alert(1)") && !UrlInput.isWeb("file:///sdcard/x") && !UrlInput.isWeb("intent://x") && !UrlInput.isWeb(null) && !UrlInput.isWeb(""))

@@ -48,6 +48,7 @@ object Downloads {
         val earlier = if (chunky) PartsJobs.same(app, name, size) else null
         val close = { Thread { runCatching { body.close() } }.start() }
         val go = {
+            Keep.askOnce(browser, app)
             if (resumable) {
                 // Chunks are fetched with new Range requests, so the stream the page opened is not needed.
                 close()
@@ -88,6 +89,7 @@ object Downloads {
                     }
                     "resume" -> {
                         close()
+                        Keep.askOnce(browser, app)
                         if (earlier != null) {
                             earlier.url = response.uri
                             earlier.referer = referer
@@ -167,6 +169,7 @@ object Downloads {
 
     private fun startParts(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, bytes: Long) {
         val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source)
+        Keep.askOnce(browser, app)
         PartsJobs.add(app, job)
         browser.toast("Downloading ${job.count} parts")
         PartsRunner.resumeAll(browser, app, job)
@@ -277,9 +280,16 @@ object Downloads {
             }
             browser.toast("Saved to Downloads: $name")
         } catch (e: Exception) {
-            Transfers.fail(transfer)
+            Transfers.fail(transfer, if (transfer.cancelled) "" else why(browser, app, name, e, transfer.done))
             browser.toast(if (transfer.cancelled) "Download canceled" else "Download failed")
         }
+    }
+
+    /** The short reason for a failed row. The full story (where it stopped, whether the app was away) goes to Settings > About > Recent stops. */
+    private fun why(browser: Browser, app: Context, name: String, e: Throwable, done: Long): String {
+        val msg = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
+        CrashLog.event(app, "download ${name.take(40)} stopped at ${done / 1000} KB, ${if (browser.foreground) "app on screen" else "app in background"}: ${e.javaClass.simpleName}: ${msg.take(120)}")
+        return msg.take(120)
     }
 
     internal fun header(h: Map<String, String>?, key: String): String? = h?.entries?.firstOrNull { it.key.equals(key, true) }?.value

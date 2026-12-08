@@ -43,6 +43,7 @@ object Transfers {
     fun start(name: String, source: String, total: Long): Transfer {
         val t = Transfer(ids.getAndIncrement(), name, source, total)
         main.post { list.add(0, t) }
+        Keep.ensure()
         return t
     }
 

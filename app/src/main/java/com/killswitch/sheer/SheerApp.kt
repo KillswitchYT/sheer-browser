@@ -7,6 +7,7 @@ class SheerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
+        Keep.app = this
     }
 
     val browser: Browser by lazy { Browser(this) }

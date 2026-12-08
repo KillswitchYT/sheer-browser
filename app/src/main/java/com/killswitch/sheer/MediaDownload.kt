@@ -66,6 +66,7 @@ object MediaDownload {
     fun file(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem) {
         val site = MediaName.site(pageUrl)
         val name = MediaName.of(title, pageUrl, extensionOf(item.url, item.mime))
+        Keep.askOnce(browser, app)
         val transfer = Transfers.start(name, site, item.size)
         Transfers.progress(transfer, -1f, "Connecting", 0, 0)
         browser.toast("Downloading $name")
@@ -88,6 +89,7 @@ object MediaDownload {
     fun stream(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, variant: Hls.Variant?) {
         val site = MediaName.site(pageUrl)
         val planned = MediaName.of(title, pageUrl, "mp4")
+        Keep.askOnce(browser, app)
         val transfer = Transfers.start(planned, site, -1L)
         Transfers.progress(transfer, -1f, "Reading the stream", 0, 0)
         browser.toast("Downloading $planned")

@@ -100,6 +100,7 @@ object PartsRunner {
         if (p.job.removed || !p.active.compareAndSet(false, true)) return
         p.stop = false
         p.phase = PartRun.RUNNING
+        Keep.ensure()
         Thread { runPart(browser, app, p) }.start()
     }
 
@@ -123,6 +124,7 @@ object PartsRunner {
             } else {
                 p.phase = PartRun.FAILED
                 p.note = reason(e)
+                CrashLog.event(app, "part ${p.name.take(40)} stopped at ${p.bytes / 1000} KB, ${if (browser.foreground) "app on screen" else "app in background"}: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(120)}")
                 browser.toast("${p.name} stopped: ${p.note}")
             }
         } finally {
@@ -141,7 +143,7 @@ object PartsRunner {
             Regex("HTTP (401|403|404|410)").containsMatchIn(m) ->
                 "the link no longer works (it may have expired). Tap Refresh link, start the download again on the page and choose Refresh download link"
             m.contains("in parts") -> m
-            m.isEmpty() -> "the connection broke"
+            m.isEmpty() -> "the connection broke (${e.javaClass.simpleName})"
             else -> m
         }
     }

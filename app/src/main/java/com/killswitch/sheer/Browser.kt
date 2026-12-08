@@ -493,6 +493,10 @@ class Browser(private val app: Context) {
                 }
             }
 
+            // Links that belong to another app (mail, phone, an app's own address) are handed over or asked about; see Handoff.
+            override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? =
+                Handoff.check(this@Browser, app, t, request)
+
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { t.canBack = canGoBack }
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) { t.canForward = canGoForward }
 

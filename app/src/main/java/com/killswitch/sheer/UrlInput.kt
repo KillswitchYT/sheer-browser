@@ -4,13 +4,13 @@ import java.net.URLEncoder
 
 /** What to load for whatever was typed in the address bar. Plain Kotlin on purpose: tools/EngineTest.kt runs it on a normal JVM. */
 object UrlInput {
-    class Engine(val name: String, val template: String)
+    class Engine(val name: String, val template: String, val suggest: String? = null)
 
     /** The first one is the default. */
     val ENGINES = listOf(
-        Engine("Google", "https://www.google.com/search?q=%s"),
-        Engine("DuckDuckGo", "https://duckduckgo.com/?q=%s"),
-        Engine("Brave Search", "https://search.brave.com/search?q=%s"),
+        Engine("Google", "https://www.google.com/search?q=%s", "https://suggestqueries.google.com/complete/search?client=firefox&q=%s"),
+        Engine("DuckDuckGo", "https://duckduckgo.com/?q=%s", "https://duckduckgo.com/ac/?type=list&q=%s"),
+        Engine("Brave Search", "https://search.brave.com/search?q=%s", "https://search.brave.com/api/suggest?q=%s"),
         Engine("Startpage", "https://www.startpage.com/do/search?q=%s"),
     )
 

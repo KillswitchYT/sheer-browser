@@ -68,6 +68,18 @@ import com.killswitch.sheer.dropPerFrameSurfaceReport
 import com.killswitch.sheer.BTab
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.UrlInput
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.killswitch.sheer.Settings
+import com.killswitch.sheer.Suggest
+import com.killswitch.sheer.Pull
+import com.killswitch.sheer.SheerGeckoView
+import com.killswitch.sheer.glass.LiquidPanel
 import com.killswitch.sheer.glass.LiquidButton
 import com.killswitch.sheer.glass.LiquidField
 import com.kyant.backdrop.Backdrop
@@ -108,6 +120,10 @@ fun BrowseTab(browser: Browser, active: Boolean) {
     }
     var editing by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue("")) }
+    // What the address bar offers while typing. Nothing is offered for the address the bar started with.
+    val appCtx = LocalContext.current.applicationContext
+    var startUrl by remember { mutableStateOf("") }
+    var rows by remember { mutableStateOf<List<Suggest.Row>>(emptyList()) }
     // Find in page: the bar takes the place of the address bar while it is open.
     var finding by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -140,6 +156,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
     fun startEdit() {
         val u = tab?.url.orEmpty()
         field = TextFieldValue(u, TextRange(0, u.length))
+        startUrl = u
         editing = true
     }
     fun submit() { browser.go(field.text); leaveEdit() }
@@ -168,6 +185,34 @@ fun BrowseTab(browser: Browser, active: Boolean) {
         if (tab != null && tab.session == null && tab.url.isNotEmpty() && !tab.crashed) browser.ensure(tab)
     }
     LaunchedEffect(editing) { if (editing) focus.requestFocus() }
+    LaunchedEffect(editing, field.text) {
+        val q = field.text.trim()
+        if (!editing || q.isEmpty() || q == startUrl) {
+            rows = emptyList()
+            return@LaunchedEffect
+        }
+        delay(90)
+        val local = withContext(Dispatchers.IO) { Suggest.local(appCtx, q) }
+        rows = local
+        if (Settings.onlineSuggest(appCtx)) {
+            delay(110)
+            val net = withContext(Dispatchers.IO) { Suggest.online(appCtx, UrlInput.ENGINES[Settings.engine(appCtx)], q) }
+            rows = local + net
+        }
+    }
+    // A pull-down on a page: SheerGeckoView sets Pull.refreshing when the pull was long enough. Reload, then wait for the page to finish.
+    LaunchedEffect(Pull.refreshing) {
+        if (Pull.refreshing) {
+            browser.reload()
+            delay(700)
+            var waited = 0
+            while (browser.current?.loading == true && waited < 80) {
+                delay(250)
+                waited++
+            }
+            Pull.refreshing = false
+        }
+    }
     LaunchedEffect(active) { if (!active) { leaveEdit(); finding = false } }
     LaunchedEffect(finding) {
         if (finding) {
@@ -229,6 +274,8 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                 if (p > .001f) drawRect(Aura.Accent, size = Size(size.width * p, size.height))
             },
         )
+
+        PullIndicator(Modifier.align(Alignment.TopCenter), contentTop + 8.dp)
 
         if (!UiPrefs.fullscreen) Row(
             (if (top) Modifier.align(Alignment.TopCenter).fillMaxWidth().topSafePadding().padding(start = 16.dp, end = 16.dp, top = 80.dp)
@@ -332,6 +379,63 @@ fun BrowseTab(browser: Browser, active: Boolean) {
 
             if (!editing && !finding) NavButton(Ic.Chevron, backdrop, enabled = tab?.canForward == true) { browser.forward() }
         }
+
+        if (editing && !UiPrefs.fullscreen && rows.isNotEmpty()) {
+            // Next to the address row, on the page side of it: above the row at the bottom, below it at the top. 136 dp = 80 + 48 + 8.
+            LiquidPanel(
+                backdrop,
+                if (top) Modifier.align(Alignment.TopCenter).fillMaxWidth().topSafePadding().padding(start = 16.dp, end = 16.dp, top = 136.dp)
+                else Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 64.dp),
+                corner = 24.dp,
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                rows.take(6).forEach { r -> SuggestRow(r) { browser.go(r.go); leaveEdit() } }
+            }
+        }
+    }
+}
+
+/** One line of the suggestions under the address bar: an icon for what it is, the text, and the site under it. */
+@Composable
+private fun SuggestRow(r: Suggest.Row, onPick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pressable(onPick).padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (r.kind == 2) Ic.Star else if (r.kind == 1) Ic.Clock else Ic.Search, Aura.Muted, Modifier.size(18.dp))
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f)) {
+            BasicText(r.text, style = tsg(15f, Aura.Text, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (r.sub.isNotEmpty()) BasicText(r.sub, style = tsg(12f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The round button that follows the finger while a page is pulled down, then spins until the page has loaded. */
+@Composable
+private fun PullIndicator(modifier: Modifier, top: Dp) {
+    val target = if (Pull.refreshing) .85f else Pull.dist.floatValue
+    val spec: AnimationSpec<Float> = if (Pull.touching) snap() else tween(220)
+    val shown by animateFloatAsState(target, spec, label = "pull")
+    // Turns only while refreshing: an endless animation would keep the screen redrawing all the time.
+    val spin = remember { Animatable(0f) }
+    LaunchedEffect(Pull.refreshing) {
+        if (Pull.refreshing) {
+            while (true) spin.animateTo(spin.value + 360f, tween(900, easing = LinearEasing))
+        } else {
+            spin.snapTo(0f)
+        }
+    }
+    Box(
+        modifier.padding(top = top).size(40.dp)
+            .graphicsLayer {
+                alpha = (shown * 2f).coerceIn(0f, 1f)
+                translationY = shown.coerceAtMost(1f) * 64.dp.toPx() - 32.dp.toPx()
+            }
+            .background(Aura.Ink.copy(alpha = .92f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Ic.Reload, Aura.AccentText, Modifier.size(20.dp).graphicsLayer { rotationZ = if (Pull.refreshing) spin.value else shown * 270f })
     }
 }
 
@@ -374,7 +478,7 @@ private fun GeckoPage(browser: Browser, tab: BTab, modifier: Modifier) {
     val ink = Aura.Ink.toArgb()
     AndroidView(
         factory = { c ->
-            GeckoView(c).also {
+            SheerGeckoView(c).also {
                 it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 it.dropPerFrameSurfaceReport()
                 it.coverUntilFirstPaint(ink)

@@ -64,6 +64,13 @@ object Settings {
 
     /** Fetch big files over several connections at once. On by default. */
     fun fastDownloads(c: Context) = int(c, "fastdl", 1) == 1
+    fun pullRefresh(c: Context) = int(c, "pullr", 1) == 1
+
+    /** Ask the search engine for suggestions while typing. Off by default: the engine would see every letter. */
+    fun onlineSuggest(c: Context) = int(c, "sugonline", 0) == 1
+
+    /** What to do with a link that belongs to another app: 0 ask first, 1 open it, 2 never. */
+    fun linkApps(c: Context) = int(c, "linkapps", 0).coerceIn(0, 2)
 
     fun flag(c: Context, k: String, on: Boolean) = setInt(c, k, if (on) 1 else 0)
 }

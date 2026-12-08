@@ -248,6 +248,9 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
+    var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
+    var sugOnline by remember { mutableStateOf(Settings.onlineSuggest(ctx)) }
+    var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -323,11 +326,25 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
                         engine = i; Settings.setEngine(ctx, i)
                     }
                 }
+                ToggleRow(
+                    "Search suggestions",
+                    "Shows what the search engine suggests while you type, so it sees every letter even if you never press go. Not available for Startpage. Your history and bookmarks are always suggested, on this phone only.",
+                    sugOnline, false,
+                ) { sugOnline = it; Settings.flag(ctx, "sugonline", it) }
             }
         }
 
         item {
-            Section(5, seen, "Privacy", "Applied to every page, right away.") {
+            Section(5, seen, "Browsing", "Page gestures, and links that belong to other apps.") {
+                ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
+                Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, false) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
+                Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
+                Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }
+            }
+        }
+
+        item {
+            Section(6, seen, "Privacy", "Applied to every page, right away.") {
                 Choice("Private", "Trackers blocked, secure pages only, translation on this phone (needs a one-time download of the language).", Privacy.mode == Privacy.PRIVATE, true) {
                     Privacy.choose(ctx, Privacy.PRIVATE)
                 }
@@ -367,7 +384,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(6, seen, "Clear browsing data", "History is in the History tab. Cookies can be removed here but not listed.") {
+            Section(7, seen, "Clear browsing data", "History is in the History tab. Cookies can be removed here but not listed.") {
                 val gc = { Gecko.runtime(ctx).storageController }
                 ClearRow("Clear history", "Every page in the History tab.", true) { History.clear(ctx) }
                 ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
@@ -386,11 +403,11 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(7, seen, "Updates", "Only when you tap. GitHub can see your IP address while it checks.") { UpdateRows() }
+            Section(8, seen, "Updates", "Only when you tap. GitHub can see your IP address while it checks.") { UpdateRows() }
         }
 
         item {
-            Section(8, seen, "About", "Sheer is the Firefox engine in a new coat.") {
+            Section(9, seen, "About", "Sheer is the Firefox engine in a new coat.") {
                 ValueRow("Version", version, true)
                 ValueRow("Engine", "Gecko", false)
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }

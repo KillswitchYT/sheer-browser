@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
             requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             armPip(on)
         }
-        Media.onShape = { if (com.killswitch.sheer.ui.UiPrefs.fullscreen) armPip(true) }
+        PageMedia.onShape = { if (com.killswitch.sheer.ui.UiPrefs.fullscreen) armPip(true) }
         browser.filePicker = { types, multiple, cb ->
             val mimes = types.filter { it.isNotBlank() }
             val i = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
 
     /** The window a fullscreen video shrinks into: the video's own shape (Android only accepts 1:2.39 to 2.39:1). */
     private fun pipParams(auto: Boolean): PictureInPictureParams {
-        val ratio = (Media.pipW.coerceAtLeast(1).toFloat() / Media.pipH.coerceAtLeast(1)).coerceIn(0.45f, 2.3f)
+        val ratio = (PageMedia.pipW.coerceAtLeast(1).toFloat() / PageMedia.pipH.coerceAtLeast(1)).coerceIn(0.45f, 2.3f)
         val b = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
         if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(auto)
         return b.build()
@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         // The little window was closed with its X: the app is not on screen, so the video must not play on unseen.
-        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) Media.pause()
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) PageMedia.pause()
     }
 
     override fun onStop() {

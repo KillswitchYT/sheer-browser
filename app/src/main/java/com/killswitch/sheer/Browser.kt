@@ -339,7 +339,7 @@ class Browser(private val app: Context) {
         s.promptDelegate = null
         s.permissionDelegate = null
         s.historyDelegate = null
-        if (Media.tab === t) Media.session?.let { Media.deactivate(it) }
+        if (PageMedia.tab === t) PageMedia.session?.let { PageMedia.deactivate(it) }
         s.mediaSessionDelegate = null
         s.close()
         t.session = null

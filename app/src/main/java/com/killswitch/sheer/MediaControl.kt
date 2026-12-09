@@ -30,7 +30,7 @@ import org.mozilla.geckoview.MediaSession
  * service so the sound keeps going with the screen off. One session at a time: the one that started last. A private tab only
  * shows "Private tab" and no picture.
  */
-object Media {
+object PageMedia {
     @Volatile var app: Context? = null
     var session: MediaSession? = null
     var tab: BTab? = null
@@ -138,20 +138,20 @@ object Media {
 
 /** Listens to one tab's page for media. Set on every tab in Browser.attach. */
 class SheerMedia(private val t: BTab) : MediaSession.Delegate {
-    override fun onActivated(session: GeckoSession, mediaSession: MediaSession) { Media.activate(t, mediaSession) }
+    override fun onActivated(session: GeckoSession, mediaSession: MediaSession) { PageMedia.activate(t, mediaSession) }
 
-    override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { Media.deactivate(mediaSession) }
+    override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) { PageMedia.deactivate(mediaSession) }
 
     override fun onMetadata(session: GeckoSession, mediaSession: MediaSession, meta: MediaSession.Metadata) {
-        if (Media.session !== mediaSession) return
-        Media.title = meta.title?.takeIf { it.isNotBlank() } ?: t.title
-        Media.artist = listOfNotNull(meta.artist, meta.album).filter { it.isNotBlank() }.joinToString(" \u2022 ")
-        Media.changed(true)
+        if (PageMedia.session !== mediaSession) return
+        PageMedia.title = meta.title?.takeIf { it.isNotBlank() } ?: t.title
+        PageMedia.artist = listOfNotNull(meta.artist, meta.album).filter { it.isNotBlank() }.joinToString(" \u2022 ")
+        PageMedia.changed(true)
         if (!t.incognito) {
             try {
                 meta.artwork?.getBitmap(256)?.accept(
                     GeckoResult.Consumer<Bitmap> { bmp ->
-                        if (Media.session === mediaSession && bmp != null) { Media.art = bmp; Media.changed(true) }
+                        if (PageMedia.session === mediaSession && bmp != null) { PageMedia.art = bmp; PageMedia.changed(true) }
                     },
                     GeckoResult.Consumer<Throwable> { },
                 )
@@ -160,30 +160,30 @@ class SheerMedia(private val t: BTab) : MediaSession.Delegate {
     }
 
     override fun onFeatures(session: GeckoSession, mediaSession: MediaSession, features: Long) {
-        if (Media.session !== mediaSession) return
-        Media.features = features
-        Media.changed(true)
+        if (PageMedia.session !== mediaSession) return
+        PageMedia.features = features
+        PageMedia.changed(true)
     }
 
-    override fun onPlay(session: GeckoSession, mediaSession: MediaSession) { Media.setPlaying(mediaSession, true) }
+    override fun onPlay(session: GeckoSession, mediaSession: MediaSession) { PageMedia.setPlaying(mediaSession, true) }
 
-    override fun onPause(session: GeckoSession, mediaSession: MediaSession) { Media.setPlaying(mediaSession, false) }
+    override fun onPause(session: GeckoSession, mediaSession: MediaSession) { PageMedia.setPlaying(mediaSession, false) }
 
-    override fun onStop(session: GeckoSession, mediaSession: MediaSession) { Media.deactivate(mediaSession) }
+    override fun onStop(session: GeckoSession, mediaSession: MediaSession) { PageMedia.deactivate(mediaSession) }
 
     override fun onPositionState(session: GeckoSession, mediaSession: MediaSession, state: MediaSession.PositionState) {
-        if (Media.session !== mediaSession) return
-        Media.duration = state.duration
-        Media.position = state.position
-        Media.rate = if (state.playbackRate > 0.0) state.playbackRate else 1.0
-        Media.changed(false)
+        if (PageMedia.session !== mediaSession) return
+        PageMedia.duration = state.duration
+        PageMedia.position = state.position
+        PageMedia.rate = if (state.playbackRate > 0.0) state.playbackRate else 1.0
+        PageMedia.changed(false)
     }
 
     override fun onFullscreen(session: GeckoSession, mediaSession: MediaSession, enabled: Boolean, meta: MediaSession.ElementMetadata?) {
         if (enabled && meta != null && meta.width > 0 && meta.height > 0) {
-            Media.pipW = meta.width.toInt()
-            Media.pipH = meta.height.toInt()
-            Media.onShape?.invoke()
+            PageMedia.pipW = meta.width.toInt()
+            PageMedia.pipH = meta.height.toInt()
+            PageMedia.onShape?.invoke()
         }
     }
 }
@@ -201,12 +201,12 @@ class MediaService : Service() {
             .createNotificationChannel(NotificationChannel(CHANNEL, "Playing media", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         system = SystemSession(this, "Sheer").apply {
             setCallback(object : SystemSession.Callback() {
-                override fun onPlay() { Media.play() }
-                override fun onPause() { Media.pause() }
-                override fun onSkipToNext() { Media.next() }
-                override fun onSkipToPrevious() { Media.previous() }
-                override fun onSeekTo(pos: Long) { Media.seek(pos) }
-                override fun onStop() { Media.stop() }
+                override fun onPlay() { PageMedia.play() }
+                override fun onPause() { PageMedia.pause() }
+                override fun onSkipToNext() { PageMedia.next() }
+                override fun onSkipToPrevious() { PageMedia.previous() }
+                override fun onSeekTo(pos: Long) { PageMedia.seek(pos) }
+                override fun onStop() { PageMedia.stop() }
             })
             isActive = true
         }
@@ -214,11 +214,11 @@ class MediaService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            PLAY -> Media.play()
-            PAUSE -> Media.pause()
-            NEXT -> Media.next()
-            PREV -> Media.previous()
-            CLOSE -> { Media.stop(); return START_NOT_STICKY }
+            PLAY -> PageMedia.play()
+            PAUSE -> PageMedia.pause()
+            NEXT -> PageMedia.next()
+            PREV -> PageMedia.previous()
+            CLOSE -> { PageMedia.stop(); return START_NOT_STICKY }
         }
         // Android wants startForeground within five seconds of startForegroundService, so it comes before any early exit.
         try {
@@ -231,7 +231,7 @@ class MediaService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (Media.session == null) {
+        if (PageMedia.session == null) {
             end()
             return START_NOT_STICKY
         }
@@ -254,28 +254,28 @@ class MediaService : Service() {
     /** [full]: the title, buttons or picture changed. Otherwise only the play position moved. */
     fun refresh(full: Boolean) {
         val s = system ?: return
-        val priv = Media.tab?.incognito == true
+        val priv = PageMedia.tab?.incognito == true
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        if (Media.features and MediaSession.Feature.SEEK_TO != 0L) actions = actions or PlaybackState.ACTION_SEEK_TO
-        if (Media.features and MediaSession.Feature.NEXT_TRACK != 0L) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if (Media.features and MediaSession.Feature.PREVIOUS_TRACK != 0L) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        val pos = if (Media.position.isFinite() && Media.position >= 0.0) (Media.position * 1000).toLong() else PlaybackState.PLAYBACK_POSITION_UNKNOWN
+        if (PageMedia.features and MediaSession.Feature.SEEK_TO != 0L) actions = actions or PlaybackState.ACTION_SEEK_TO
+        if (PageMedia.features and MediaSession.Feature.NEXT_TRACK != 0L) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (PageMedia.features and MediaSession.Feature.PREVIOUS_TRACK != 0L) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        val pos = if (PageMedia.position.isFinite() && PageMedia.position >= 0.0) (PageMedia.position * 1000).toLong() else PlaybackState.PLAYBACK_POSITION_UNKNOWN
         s.setPlaybackState(
             PlaybackState.Builder().setActions(actions)
-                .setState(if (Media.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, pos, if (Media.playing) Media.rate.toFloat() else 0f)
+                .setState(if (PageMedia.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, pos, if (PageMedia.playing) PageMedia.rate.toFloat() else 0f)
                 .build(),
         )
         if (!full) return
         val md = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, if (priv) "Private tab" else Media.title.ifBlank { "Sheer" })
+            .putString(MediaMetadata.METADATA_KEY_TITLE, if (priv) "Private tab" else PageMedia.title.ifBlank { "Sheer" })
             .putString(MediaMetadata.METADATA_KEY_ARTIST, if (priv) "" else subtitle())
-        if (Media.duration.isFinite() && Media.duration > 0.0) md.putLong(MediaMetadata.METADATA_KEY_DURATION, (Media.duration * 1000).toLong())
-        if (!priv) Media.art?.let { md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        if (PageMedia.duration.isFinite() && PageMedia.duration > 0.0) md.putLong(MediaMetadata.METADATA_KEY_DURATION, (PageMedia.duration * 1000).toLong())
+        if (!priv) PageMedia.art?.let { md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
         s.setMetadata(md.build())
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID, build()) }
     }
 
-    private fun subtitle() = Media.artist.ifBlank { UrlInput.host(Media.tab?.url.orEmpty()) }
+    private fun subtitle() = PageMedia.artist.ifBlank { UrlInput.host(PageMedia.tab?.url.orEmpty()) }
 
     private fun action(res: Int, label: String, what: String): Notification.Action =
         Notification.Action.Builder(
@@ -284,26 +284,26 @@ class MediaService : Service() {
         ).build()
 
     private fun build(): Notification {
-        val priv = Media.tab?.incognito == true
+        val priv = PageMedia.tab?.incognito == true
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(if (priv) "Private tab" else Media.title.ifBlank { "Sheer" })
+            .setContentTitle(if (priv) "Private tab" else PageMedia.title.ifBlank { "Sheer" })
             .setContentText(if (priv) "Playing" else subtitle())
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setDeleteIntent(PendingIntent.getService(this, CLOSE.hashCode(), Intent(this, MediaService::class.java).setAction(CLOSE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
-            .setOngoing(Media.playing)
-        if (!priv) Media.art?.let { b.setLargeIcon(it) }
+            .setOngoing(PageMedia.playing)
+        if (!priv) PageMedia.art?.let { b.setLargeIcon(it) }
         val compact = ArrayList<Int>()
         var n = 0
-        if (Media.features and MediaSession.Feature.PREVIOUS_TRACK != 0L) {
+        if (PageMedia.features and MediaSession.Feature.PREVIOUS_TRACK != 0L) {
             b.addAction(action(android.R.drawable.ic_media_previous, "Previous", PREV))
             compact.add(n++)
         }
-        b.addAction(if (Media.playing) action(android.R.drawable.ic_media_pause, "Pause", PAUSE) else action(android.R.drawable.ic_media_play, "Play", PLAY))
+        b.addAction(if (PageMedia.playing) action(android.R.drawable.ic_media_pause, "Pause", PAUSE) else action(android.R.drawable.ic_media_play, "Play", PLAY))
         compact.add(n++)
-        if (Media.features and MediaSession.Feature.NEXT_TRACK != 0L) {
+        if (PageMedia.features and MediaSession.Feature.NEXT_TRACK != 0L) {
             b.addAction(action(android.R.drawable.ic_media_next, "Next", NEXT))
             compact.add(n++)
         }

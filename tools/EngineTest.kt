@@ -547,6 +547,8 @@ fun main() {
         nr.stop(); f.delete()
     }
 
+    bwTests()
+
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)
 }

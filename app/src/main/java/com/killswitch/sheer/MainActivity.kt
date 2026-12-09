@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
     private fun start(b: Bundle?) {
         Privacy.load(this)
+        Bitwarden.init(this)
         UiPrefs.addressTop = Settings.addressTop(this)
         UiPrefs.pageUnder = Settings.pageUnder(this)
         UiPrefs.frosted = Settings.frosted(this)
@@ -164,6 +165,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Bitwarden.appBack(this)
         browser.resume()
         FrameMeter.attach(this)
     }
@@ -197,6 +199,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        Bitwarden.appLeft(this)
         browser.foreground = false
         FrameMeter.detach()
         browser.save()

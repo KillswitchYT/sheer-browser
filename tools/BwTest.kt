@@ -1,0 +1,234 @@
+import com.killswitch.sheer.BwClient
+import com.killswitch.sheer.BwCrypto
+import com.killswitch.sheer.BwEntry
+import com.killswitch.sheer.BwError
+import com.killswitch.sheer.BwKdf
+import com.killswitch.sheer.BwKeys
+import com.killswitch.sheer.BwLoginResult
+import com.killswitch.sheer.BwSecondStep
+import com.killswitch.sheer.BwServer
+import com.killswitch.sheer.BwVault
+import com.killswitch.sheer.FirefoxImport
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+
+private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+private fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+/** A stand-in for Bitwarden that only knows what the real server's source says: required headers, 2FA, new device code, sync, create, update. */
+private class FakeBw(val loginHash: String, val keyStr: String, val sync: String, val twoFactor: Boolean, val newDevice: Boolean) {
+    val seen = ArrayList<String>()
+    var tokenCalls = 0
+    var missingHeaders = false
+    var created: JSONObject? = null
+    var updatedId: String? = null
+    var updated: JSONObject? = null
+    var lastForm = HashMap<String, String>()
+    val srv: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val base get() = "http://127.0.0.1:${srv.address.port}"
+
+    private fun send(x: HttpExchange, code: Int, body: String) {
+        val b = body.toByteArray(); x.responseHeaders.add("Content-Type", "application/json")
+        x.sendResponseHeaders(code, b.size.toLong()); x.responseBody.use { it.write(b) }
+    }
+    private fun form(x: HttpExchange): HashMap<String, String> {
+        val m = HashMap<String, String>()
+        String(x.requestBody.readBytes()).split('&').filter { it.isNotEmpty() }.forEach {
+            val kv = it.split('=', limit = 2); m[java.net.URLDecoder.decode(kv[0], "UTF-8")] = java.net.URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+        }
+        return m
+    }
+
+    init {
+        srv.createContext("/") { x ->
+            try {
+                val h = x.requestHeaders
+                if (h.getFirst("Bitwarden-Client-Name").isNullOrEmpty() || h.getFirst("Bitwarden-Client-Version").isNullOrEmpty() || h.getFirst("Device-Type").isNullOrEmpty()) missingHeaders = true
+                seen.add(x.requestMethod + " " + x.requestURI.path)
+                when (x.requestURI.path) {
+                    "/identity/accounts/prelogin" -> send(x, 200, """{"kdf":0,"kdfIterations":5000,"kdfMemory":null,"kdfParallelism":null}""")
+                    "/identity/connect/token" -> {
+                        tokenCalls++
+                        val f = form(x); lastForm = f
+                        if (f["grant_type"] == "refresh_token") { send(x, 200, """{"access_token":"A2","refresh_token":"R2","expires_in":3600}"""); return@createContext }
+                        if (f["password"] != loginHash) { send(x, 400, """{"error":"invalid_grant","error_description":"invalid_username_or_password","ErrorModel":{"Message":"Username or password is incorrect. Try again."}}"""); return@createContext }
+                        if (twoFactor && f["twoFactorToken"] == null) { send(x, 400, """{"error":"invalid_grant","error_description":"Two factor required.","TwoFactorProviders":["0","1"],"TwoFactorProviders2":{"0":null,"1":{"Email":"a***@example.com"}}}"""); return@createContext }
+                        if (twoFactor && f["twoFactorToken"] != "123456") { send(x, 400, """{"error":"invalid_grant","error_description":"Two-step token is invalid. Try again.","ErrorModel":{"Message":"Two-step token is invalid. Try again."},"TwoFactorProviders":["0","1"]}"""); return@createContext }
+                        if (newDevice && f["newDeviceOtp"] == null) { send(x, 400, """{"error":"invalid_grant","error_description":"New device verification required","ErrorModel":{"Message":"new device verification required"}}"""); return@createContext }
+                        if (newDevice && f["newDeviceOtp"] != "987654") { send(x, 400, """{"error":"invalid_grant","error_description":"Invalid New Device OTP","ErrorModel":{"Message":"invalid new device otp"}}"""); return@createContext }
+                        send(x, 200, """{"access_token":"A1","refresh_token":"R1","expires_in":3600,"token_type":"Bearer","Key":"$keyStr"}""")
+                    }
+                    "/api/sync" -> if (h.getFirst("Authorization") != "Bearer A1" && h.getFirst("Authorization") != "Bearer A2") send(x, 401, "") else send(x, 200, sync)
+                    "/api/ciphers" -> { created = JSONObject(String(x.requestBody.readBytes())); send(x, 200, JSONObject(created.toString()).put("id", "new1").toString()) }
+                    else -> if (x.requestURI.path.startsWith("/api/ciphers/") && x.requestMethod == "PUT") {
+                        updatedId = x.requestURI.path.substringAfterLast('/'); updated = JSONObject(String(x.requestBody.readBytes())); send(x, 200, JSONObject(updated.toString()).put("id", updatedId).toString())
+                    } else send(x, 404, "{}")
+                }
+            } catch (e: Throwable) { e.printStackTrace(); runCatching { send(x, 500, "{}") } }
+        }
+        srv.start()
+    }
+    fun stop() = srv.stop(0)
+}
+
+fun bwTests() {
+    section("Bitwarden crypto against Python's hashlib, argon2-cffi and cryptography")
+    val pbk = BwCrypto.masterKey(BwVectors.PW, BwVectors.EMAIL, BwKdf(0, 600000))
+    check("PBKDF2 master key (trimmed, lowercased email, non-ASCII password) matches Python", hex(pbk) == BwVectors.MK_PBKDF2)
+    check("login hash matches Python", BwCrypto.loginHash(pbk, BwVectors.PW) == BwVectors.LOGIN_HASH)
+    val st = BwCrypto.stretch(pbk)
+    check("HKDF stretch gives Python's enc and mac keys", hex(st.enc) == BwVectors.STRETCH_ENC && hex(st.mac) == BwVectors.STRETCH_MAC)
+    check("Argon2id master key (16 MiB, 3 rounds, 2 lanes) matches argon2-cffi", hex(BwCrypto.masterKey(BwVectors.PW, BwVectors.EMAIL, BwKdf(1, 3, 16, 2))) == BwVectors.MK_ARGON)
+    val user = BwCrypto.openUserKey(BwVectors.KEY_STR, pbk)
+    check("the account key made by Python opens with the master key", hex(user.bytes()) == BwVectors.USER_KEY)
+    check("a Python EncString decrypts (non-ASCII text)", BwCrypto.decryptString(BwVectors.ENC_HELLO, user) == "h\u00e9llo \u20ac")
+    check("our encrypt with the same IV gives Python's exact EncString", BwCrypto.encrypt("h\u00e9llo \u20ac".toByteArray(), user, unhex(BwVectors.IV_HELLO)) == BwVectors.ENC_HELLO)
+    run {
+        val wrong = BwCrypto.masterKey("not the password", BwVectors.EMAIL, BwKdf(0, 5000))
+        val r = runCatching { BwCrypto.openUserKey(BwVectors.KEY_STR, wrong) }.exceptionOrNull()
+        check("a wrong master password is reported as wrong, not as garbage", r is BwError && r.kind == BwError.Kind.WrongPassword)
+        val parts = BwVectors.ENC_HELLO.split('|')
+        val flipped = parts[0] + "|" + parts[1] + "|" + parts[2].replaceFirst(parts[2][0], if (parts[2][0] == 'A') 'B' else 'A')
+        check("a changed MAC is refused before decrypting", runCatching { BwCrypto.decrypt(flipped, user) }.exceptionOrNull() is BwError)
+        val v7 = runCatching { BwCrypto.decrypt("7.abcdef", user) }.exceptionOrNull()
+        check("EncString type 7 (Bitwarden's newer encryption) says so plainly", v7 is BwError && v7.kind == BwError.Kind.Unsupported && v7.message!!.contains("newer encryption"))
+        check("an old type 0 account key is refused with words", runCatching { BwCrypto.openUserKey("0.AAAA|BBBB", pbk) }.exceptionOrNull() is BwError)
+        val rt = BwCrypto.decryptString(BwCrypto.encryptString("round \"trip\" \\ \u00fc", user), user)
+        check("encrypt then decrypt round trip with random IVs", rt == "round \"trip\" \\ \u00fc")
+        check("two encryptions of the same text differ (random IV)", BwCrypto.encryptString("x", user) != BwCrypto.encryptString("x", user))
+    }
+
+    section("Bitwarden vault reading")
+    val sync = JSONObject(BwVectors.SYNC)
+    val idx = BwVault.index(sync, user)
+    check("two personal logins are usable, the shared one, the trashed one and the card are not (${idx.logins.size}/${idx.shared}/${idx.other})", idx.logins.size == 3 && idx.shared == 1 && idx.other == 1 && idx.unreadable == 0)
+    val c1 = idx.logins.first { it.id == "c1" }; val c2 = idx.logins.first { it.id == "c2" }
+    check("plain item: name, username, both addresses", c1.name == "Example" && c1.username == "alice" && c1.uris == listOf("https://login.example.com/signin", "example.org"))
+    check("plain item password", BwVault.password(c1) == "s3cret-1")
+    check("item with its own key: everything decrypts, quotes and backslash survive", c2.name == "Bank \u00e9" && c2.username == "bob@bank.test" && BwVault.password(c2) == "p\u00e4ss\"word\\1")
+    check("reprompt flag is read", idx.logins.first { it.id == "c6" }.reprompt && !c1.reprompt)
+    check("domain match: base domain finds the subdomain item", BwVault.forDomain(idx.logins, "example.com").map { it.first.id } == listOf("c1"))
+    check("domain match: a bare address like example.org matches too", BwVault.forDomain(idx.logins, "example.org").map { it.first.id } == listOf("c1"))
+    check("domain match: www is ignored, other sites do not match", BwVault.forDomain(idx.logins, "bank.test").map { it.first.id } == listOf("c2") && BwVault.forDomain(idx.logins, "ample.com").isEmpty() && BwVault.forDomain(idx.logins, "evilexample.com").isEmpty())
+    check("origin of a stored address", BwVault.originOf("https://login.example.com/signin") == "https://login.example.com" && BwVault.originOf("example.org") == "https://example.org" && BwVault.originOf("http://10.0.0.1:8080/x") == "http://10.0.0.1:8080" && BwVault.originOf("androidapp://x") == null)
+
+    section("Bitwarden vault writing")
+    run {
+        val body = BwVault.buildCreate("https://www.site.test/", "dave", "pw\u00e9", user)
+        val login = body.getJSONObject("login")
+        check("new login: type 1, every text field is an EncString that opens with the user key",
+            body.getInt("type") == 1 && BwCrypto.decryptString(body.getString("name"), user) == "site.test" &&
+                BwCrypto.decryptString(login.getString("username"), user) == "dave" && BwCrypto.decryptString(login.getString("password"), user) == "pw\u00e9" &&
+                BwCrypto.decryptString(login.getJSONArray("uris").getJSONObject(0).getString("uri"), user) == "https://www.site.test/")
+        val upd = BwVault.buildUpdate(c2, "new-pass")
+        val ul = upd.getJSONObject("login")
+        val itemKeys = BwKeys.of(BwCrypto.decrypt(c2.raw.getString("key"), user))
+        check("update of an item with its own key: new password uses the item key, other fields untouched",
+            BwCrypto.decryptString(ul.getString("password"), itemKeys) == "new-pass" && ul.getString("username") == c2.raw.getJSONObject("login").getString("username") &&
+                upd.getString("notes") == c2.raw.getString("notes") && upd.getString("key") == c2.raw.getString("key") && !upd.has("id") && ul.has("passwordRevisionDate"))
+        val hist = upd.getJSONArray("passwordHistory")
+        check("update keeps the old password in the password history", hist.length() == 1 && BwCrypto.decryptString(hist.getJSONObject(0).getString("password"), itemKeys) == "p\u00e4ss\"word\\1")
+        val copy = JSONObject(BwVectors.SYNC)
+        BwVault.merge(copy, JSONObject().put("id", "c1").put("type", 1).put("marker", "replaced"))
+        BwVault.merge(copy, JSONObject().put("id", "zz").put("type", 1))
+        val ids = (0 until copy.getJSONArray("ciphers").length()).map { copy.getJSONArray("ciphers").getJSONObject(it).getString("id") }
+        check("merge replaces by id and adds new ones", ids.count { it == "c1" } == 1 && ids.last() == "zz" && copy.getJSONArray("ciphers").getJSONObject(0).optString("marker") == "replaced")
+    }
+
+    section("Bitwarden server addresses")
+    check("cloud servers", BwServer.COM.identity == "https://identity.bitwarden.com" && BwServer.EU.api == "https://api.bitwarden.eu")
+    val own = BwServer.custom("vault.example.net/")
+    check("self-hosted: https added, /identity and /api", own.identity == "https://vault.example.net/identity" && own.api == "https://vault.example.net/api")
+    check("self-hosted: plain http is refused for a public host", runCatching { BwServer.custom("http://vault.example.net") }.exceptionOrNull() is BwError)
+    check("self-hosted: plain http is fine on the home network", BwServer.custom("http://192.168.1.5:8080").api == "http://192.168.1.5:8080/api" && BwServer.custom("http://127.0.0.1:1").label == "127.0.0.1")
+    check("a server entry survives being saved and read", BwServer.parse(own.pack()).api == own.api)
+
+    section("Bitwarden protocol against a local stand-in server")
+    val hashPw = BwVectors.LOGIN_HASH
+    // the stand-in needs a vault made with a 5000-round key, so reuse Python's: its login hash is for 600000 rounds, which the fake checks as an opaque string
+    run {
+        val f = FakeBw(hashPw, BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = false, newDevice = false)
+        val c = BwClient(BwServer.custom(f.base), "dev-1")
+        val kdf = c.prelogin("a@b.c")
+        check("prelogin reads the key settings", kdf.type == 0 && kdf.iterations == 5000)
+        val ok = c.login("a@b.c", hashPw) as? BwLoginResult.Ok
+        check("password login returns tokens and the account key", ok != null && ok.tokens.access == "A1" && ok.tokens.refresh == "R1" && ok.key == BwVectors.KEY_STR)
+        check("the token request carries client id, device fields and scope",
+            f.lastForm["client_id"] == "cli" && f.lastForm["deviceIdentifier"] == "dev-1" && f.lastForm["deviceType"] == "8" && f.lastForm["scope"] == "api offline_access" && f.lastForm["grant_type"] == "password")
+        val text = c.sync("A1")
+        check("sync returns the vault text", JSONObject(text).getJSONArray("ciphers").length() == 6)
+        check("a bad token is reported as expired so it can be refreshed", (runCatching { c.sync("bad") }.exceptionOrNull() as? BwError)?.kind == BwError.Kind.Locked)
+        check("refresh gives a new access token", c.refresh("R1").access == "A2")
+        val wrong = c.login("a@b.c", "nope") as? BwLoginResult.Wrong
+        check("a wrong password is a normal answer, not a crash", wrong != null)
+        val made = c.createCipher("A1", BwVault.buildCreate("https://n.test", "u", "p", user))
+        check("create sends the body and reads the new id", made.getString("id") == "new1" && f.created!!.getInt("type") == 1)
+        c.updateCipher("A1", "c1", BwVault.buildUpdate(c1, "zzz"))
+        check("update goes to PUT /api/ciphers/<id>", f.updatedId == "c1" && f.updated != null)
+        check("every request carried the three headers Bitwarden requires", !f.missingHeaders && f.seen.isNotEmpty())
+        f.stop()
+    }
+    run {
+        val f = FakeBw(hashPw, BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = true, newDevice = false)
+        val c = BwClient(BwServer.custom(f.base), "dev-2")
+        val tf = c.login("a@b.c", hashPw) as? BwLoginResult.TwoFactor
+        check("two-step login asks for the code and lists the choices with the email hint", tf != null && tf.providers == listOf(0, 1) && tf.hints[1] == "a***@example.com")
+        val bad = c.login("a@b.c", hashPw, BwSecondStep(0, "000000")) as? BwLoginResult.Wrong
+        check("a wrong two-step code is a retry, not a new question", bad != null)
+        val good = c.login("a@b.c", hashPw, BwSecondStep(0, "123456", remember = true))
+        check("the right code logs in and the provider is sent", good is BwLoginResult.Ok && f.lastForm["twoFactorProvider"] == "0" && f.lastForm["twoFactorRemember"] == "1")
+        f.stop()
+    }
+    run {
+        val f = FakeBw(hashPw, BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = false, newDevice = true)
+        val c = BwClient(BwServer.custom(f.base), "dev-3")
+        check("an unknown device gets the new-device question", c.login("a@b.c", hashPw) is BwLoginResult.NewDevice)
+        check("a wrong emailed code is a retry", c.login("a@b.c", hashPw, otp = "111111") is BwLoginResult.Wrong)
+        check("the emailed code is sent as newDeviceOtp and logs in", c.login("a@b.c", hashPw, otp = "987654") is BwLoginResult.Ok && f.lastForm["newDeviceOtp"] == "987654")
+        f.stop()
+    }
+    run {
+        val c = BwClient(BwServer.custom("http://127.0.0.1:9"), "dev-4")
+        val e = runCatching { c.prelogin("a@b.c") }.exceptionOrNull()
+        check("an unreachable server is a network error with words", e is BwError && e.kind == BwError.Kind.Network)
+    }
+
+    importTests()
+}
+
+private fun importTests() {
+    section("Firefox import files")
+    val now = 1_800_000_000_000L
+    val html = """<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><H3 ADD_DATE="1600000000" LAST_MODIFIED="1600000001">Folder &amp; stuff</H3>
+<DL><p>
+<DT><A HREF="https://example.com/a?x=1&amp;y=2" ADD_DATE="1600000100" LAST_MODIFIED="1600000200" ICON_URI="fake-favicon-uri:https://example.com/f.ico">Tom &amp; Jerry &#39;fan&#39; <b>site</b></A>
+<DT><A HREF="place:type=6&sort=14" ADD_DATE="1600000100">Recent tags</A>
+<DT><A HREF="javascript:alert(1)">bookmarklet</A>
+<DT><A HREF="https://example.com/a?x=1&amp;y=2" ADD_DATE="1600000300">same again</A>
+<DT><a href="http://old.example.org/" add_date="1600000400000000">lower case, microseconds</a>
+<DT><A HREF="https://nodate.test/">No date</A>
+<DT><A HREF="https://future.test/" ADD_DATE="99999999999">Silly date</A>
+</DL><p>
+</DL><p>"""
+    val m = FirefoxImport.bookmarksHtml(html, now)
+    check("bookmarks html: web links only, no duplicates (${m.size})", m.map { it.url } == listOf("https://example.com/a?x=1&y=2", "http://old.example.org/", "https://nodate.test/", "https://future.test/"))
+    check("bookmarks html: entities and inner tags in the title", m[0].title == "Tom & Jerry 'fan' site")
+    check("bookmarks html: seconds, microseconds, missing and silly dates", m[0].addedMs == 1_600_000_100_000L && m[1].addedMs == 1_600_000_400_000L && m[2].addedMs == now && m[3].addedMs == now)
+    val rows = FirefoxImport.csv("\uFEFFurl,username,password\r\n\"https://a.test\",\"al,ice\",\"pa\"\"ss\nword\"\r\n\r\nhttps://b.test,bob,\n")
+    check("csv: BOM, CRLF, comma, doubled quote and line break inside quotes, blank line, empty last field", rows.size == 3 && rows[1] == listOf("https://a.test", "al,ice", "pa\"ss\nword") && rows[2] == listOf("https://b.test", "bob", ""))
+    val ff = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\n" +
+        "\"https://github.com\",\"me\",\"p1\",\"\",\"https://github.com\",\"{g1}\",\"1\",\"2\",\"3\"\n" +
+        "\"https://empty.test\",\"me\",\"\",\"\",\"\",\"{g2}\",\"1\",\"2\",\"3\"\n" +
+        "\"android://abc\",\"me\",\"p3\",\"\",\"\",\"{g3}\",\"1\",\"2\",\"3\"\n" +
+        "\"http://router.lan\",\"admin\",\"\u00e9\u20ac\",\"Router\",\"\",\"{g4}\",\"1\",\"2\",\"3\"\n"
+    val l = FirefoxImport.logins(ff)!!
+    check("firefox logins csv: skips empty passwords and non-web addresses, keeps http auth and non-ASCII", l.size == 2 && l[0].url == "https://github.com" && l[0].username == "me" && l[0].password == "p1" && l[1].password == "\u00e9\u20ac")
+    val ch = FirefoxImport.logins("name,url,username,password,note\nGH,https://github.com,u,pw,\n")!!
+    check("chrome style logins csv is found by header names", ch.size == 1 && ch[0].name == "GH" && ch[0].password == "pw")
+    check("a csv without a login header is refused", FirefoxImport.logins("a,b\n1,2\n") == null && FirefoxImport.logins("") == null)
+}

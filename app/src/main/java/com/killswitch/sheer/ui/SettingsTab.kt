@@ -50,6 +50,8 @@ import org.mozilla.geckoview.StorageController
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import com.killswitch.sheer.Gecko
+import com.killswitch.sheer.Bitwarden
+import com.killswitch.sheer.Importer
 import com.killswitch.sheer.Settings
 import com.killswitch.sheer.UrlInput
 import com.killswitch.sheer.Updater
@@ -229,6 +231,54 @@ private fun UpdateRows() {
     }
 }
 
+private fun ago(t: Long): String {
+    if (t <= 0) return "not synced yet"
+    val m = (System.currentTimeMillis() - t) / 60000
+    return when { m < 1 -> "synced just now"; m < 60 -> "synced $m min ago"; m < 1440 -> "synced ${m / 60} h ago"; else -> "synced ${m / 1440} days ago" }
+}
+
+/** The Bitwarden account: add, unlock, sync, lock, and the switches for filling and saving. */
+@Composable
+private fun PasswordRows() {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val seenChange = Bitwarden.version // reading it makes this block redraw when the vault changes
+    val busy = Bitwarden.status
+    var fill by remember { mutableStateOf(Bitwarden.fillOn(ctx)) }
+    var save by remember { mutableStateOf(Bitwarden.saveOn(ctx)) }
+    if (busy != null) StatusRow(busy, true)
+    if (!Bitwarden.hasAccount()) {
+        LinkRow(Ic.Lock, "Add a Bitwarden account", busy == null) { BitwardenAsks.addAccount(ctx) }
+        StatusRow("Works with bitwarden.com, bitwarden.eu and your own server. Your key stays in memory only while the vault is unlocked.", false)
+    } else {
+        ValueRow("Account", Bitwarden.email() + " on " + Bitwarden.serverLabel(), busy == null)
+        if (Bitwarden.unlocked()) {
+            val note = Bitwarden.skippedNote()
+            ValueRow("Vault", "${Bitwarden.count()} logins, ${ago(Bitwarden.syncedAt)}" + (if (note.isNotEmpty()) " ($note)" else ""), false)
+            LinkRow(Ic.Reload, "Sync now", false) { Bitwarden.syncNow(ctx) { err -> if (err != null) Bitwarden.notice("Could not sync", err) } }
+            LinkRow(Ic.Lock, "Lock now", false) { Bitwarden.lock() }
+        } else {
+            LinkRow(Ic.Lock, "Unlock", false) { BitwardenAsks.unlock(ctx) }
+        }
+        ToggleRow("Fill passwords on pages", "Logins from your vault are put into login forms. Needs the vault unlocked: Sheer asks when a page has a login form.", fill, false) {
+            fill = it; Settings.flag(ctx, "bwfill", it); Gecko.applyLoginFill(ctx)
+        }
+        ToggleRow("Offer to save passwords", "After you sign in to a site, Sheer asks whether to save the login or update a changed password. Never in private tabs.", save, false) {
+            save = it; Settings.flag(ctx, "bwsave", it)
+        }
+        LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), false) { BitwardenAsks.lockAfter(ctx) }
+        LinkRow(Ic.Trash, "Remove the account from this phone", false) { BitwardenAsks.remove(ctx) }
+    }
+}
+
+@Composable
+private fun ImportRows(browser: Browser) {
+    val ctx = LocalContext.current
+    LinkRow(Ic.Star, "Bookmarks file (.html)", true) { Importer.bookmarksHtml(ctx, browser) }
+    LinkRow(Ic.Clock, "History and bookmarks (places.sqlite)", false) { Importer.places(ctx, browser) }
+    LinkRow(Ic.Lock, "Passwords file (.csv), into Bitwarden", false) { Importer.passwords(ctx, browser) }
+    StatusRow("On the PC, with Firefox Sync on: export bookmarks (Bookmarks, Manage bookmarks, Import and Backup, Export to HTML), close Firefox and copy places.sqlite from your profile folder (about:support shows it), and export logins from about:logins. Copy the files to this phone. Cookies, open tabs and extensions cannot be moved.", false)
+}
+
 @Composable
 fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
     val ctx = LocalContext.current
@@ -346,7 +396,15 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(6, seen, "Privacy", "Applied to every page, right away.") {
+            Section(6, seen, "Passwords", "Bitwarden fills and saves your logins. Sheer itself never stores a password.") { PasswordRows() }
+        }
+
+        item {
+            Section(7, seen, "Import from Firefox", "Firefox for Android has no export, so these take files made on a PC.") { ImportRows(browser) }
+        }
+
+        item {
+            Section(8, seen, "Privacy", "Applied to every page, right away.") {
                 Choice("Private", "Trackers blocked, secure pages only, translation on this phone (needs a one-time download of the language).", Privacy.mode == Privacy.PRIVATE, true) {
                     Privacy.choose(ctx, Privacy.PRIVATE)
                 }
@@ -386,7 +444,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(7, seen, "Clear browsing data", "History is in the History tab. Cookies can be removed here but not listed.") {
+            Section(9, seen, "Clear browsing data", "History is in the History tab. Cookies can be removed here but not listed.") {
                 val gc = { Gecko.runtime(ctx).storageController }
                 ClearRow("Clear history", "Every page in the History tab.", true) { History.clear(ctx) }
                 ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
@@ -405,11 +463,11 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(8, seen, "Updates", "Only when you tap. GitHub can see your IP address while it checks.") { UpdateRows() }
+            Section(10, seen, "Updates", "Only when you tap. GitHub can see your IP address while it checks.") { UpdateRows() }
         }
 
         item {
-            Section(9, seen, "About", "Sheer is the Firefox engine in a new coat.") {
+            Section(11, seen, "About", "Sheer is the Firefox engine in a new coat.") {
                 ValueRow("Version", version, true)
                 ValueRow("Engine", "Gecko", false)
                 LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }

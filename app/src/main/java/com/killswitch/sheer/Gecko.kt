@@ -37,8 +37,10 @@ object Gecko {
             // in a process of their own so a heavy one cannot stall the app.
             .extensionsWebAPIEnabled(true)
             .extensionsProcessEnabled(true)
+            // Saved logins live in the Bitwarden vault: the engine asks BwStorage for them and fills forms itself.
+            .loginAutofillEnabled(Bitwarden.fillOn(app))
             .build()
-        return GeckoRuntime.create(app, settings).also { rt = it }
+        return GeckoRuntime.create(app, settings).also { rt = it; it.autocompleteStorageDelegate = BwStorage }
     }
 
     private fun httpsLevel(c: Context) = if (Settings.httpsOnly(c)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
@@ -64,6 +66,9 @@ object Gecko {
     }
 
     fun applyHttps(c: Context) { runtime(c).settings.setAllowInsecureConnections(httpsLevel(c)) }
+
+    /** The "Fill passwords on pages" switch, applied right away. */
+    fun applyLoginFill(c: Context) { runtime(c).settings.setLoginAutofillEnabled(Bitwarden.fillOn(c)) }
 
     fun applyColorScheme(c: Context) { runtime(c).settings.setPreferredColorScheme(colorScheme(c)) }
 }

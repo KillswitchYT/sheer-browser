@@ -2,6 +2,8 @@ package com.killswitch.sheer.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.animation.animateContentSize
@@ -69,6 +71,8 @@ class Ask(
     val units: List<String>? = null,
     /** Which unit starts selected. */
     val unit: String? = null,
+    /** With [input]: the typed text shows as dots and the keyboard does not learn it (a password). */
+    val secret: Boolean = false,
     val onAnswer: (yes: Boolean, text: String, picked: List<String>) -> Unit,
 )
 
@@ -154,7 +158,8 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
                         text, { s -> text = if (units != null) s.filter { it.isDigit() || it == '.' || it == ',' } else s },
                         Modifier.weight(1f).padding(vertical = 8.dp), singleLine = true, textStyle = ts(16f),
                         cursorBrush = SolidColor(Aura.Accent),
-                        keyboardOptions = if (units != null) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
+                        keyboardOptions = if (units != null) KeyboardOptions(keyboardType = KeyboardType.Decimal) else if (ask.secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
+                        visualTransformation = if (ask.secret) PasswordVisualTransformation() else VisualTransformation.None,
                     )
                     if (units != null) {
                         Row(

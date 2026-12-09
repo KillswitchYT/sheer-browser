@@ -47,6 +47,27 @@ object Bookmarks {
         }
     }
 
+    /** Adds many at once (an import). Pages already kept stay as they are. [done] gets how many were new, on the main thread. */
+    fun addAll(c: Context, items: List<Mark>, done: (Int) -> Unit) {
+        io.execute {
+            var n = 0
+            runCatching {
+                val d = db(c)
+                d.beginTransaction()
+                try {
+                    val st = d.compileStatement("INSERT OR IGNORE INTO marks(url, title, added) VALUES(?, ?, ?)")
+                    for (m in items) {
+                        st.clearBindings(); st.bindString(1, m.url); st.bindString(2, m.title); st.bindLong(3, m.added)
+                        if (st.executeInsert() != -1L) n++
+                    }
+                    d.setTransactionSuccessful()
+                } finally { d.endTransaction() }
+                changed()
+            }
+            main.post { done(n) }
+        }
+    }
+
     fun remove(c: Context, url: String) {
         io.execute { runCatching { db(c).execSQL("DELETE FROM marks WHERE url = ?", arrayOf<Any>(url)); changed() } }
     }

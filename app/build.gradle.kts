@@ -85,6 +85,8 @@ dependencies {
     implementation("org.jetbrains.compose.material:material-ripple:1.12.0")
     implementation("io.github.kyant0:backdrop:2.0.1")
     implementation("io.github.kyant0:shapes:1.2.1")
+    // Argon2id for Bitwarden accounts that use it (the platform has no Argon2). Only the lightweight classes are used; R8 drops the rest.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     // Installs the baseline profile on first launch. Sheer is not installed from Play, which would normally do it. No network, no permissions.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 }

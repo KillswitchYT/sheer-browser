@@ -54,6 +54,27 @@ object History {
         }
     }
 
+    /** Adds many at once (an import). Pages already in the history stay as they are. [done] gets how many were new, on the main thread. */
+    fun addAll(c: Context, items: List<Visit>, done: (Int) -> Unit) {
+        io.execute {
+            var n = 0
+            runCatching {
+                val d = db(c)
+                d.beginTransaction()
+                try {
+                    val st = d.compileStatement("INSERT OR IGNORE INTO visits(url, title, last, count) VALUES(?, ?, ?, ?)")
+                    for (v in items) {
+                        st.clearBindings(); st.bindString(1, v.url); st.bindString(2, v.title); st.bindLong(3, v.last); st.bindLong(4, v.count.toLong())
+                        if (st.executeInsert() != -1L) n++
+                    }
+                    d.setTransactionSuccessful()
+                } finally { d.endTransaction() }
+                changed()
+            }
+            main.post { done(n) }
+        }
+    }
+
     /** The title arrives after the visit. */
     fun setTitle(c: Context, url: String, title: String) {
         if (title.isEmpty()) return

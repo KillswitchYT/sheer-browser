@@ -6,6 +6,7 @@ import com.killswitch.sheer.ui.Ask
 import com.killswitch.sheer.ui.Choice
 import com.killswitch.sheer.ui.PageAsks
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate
@@ -33,13 +34,14 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         input: String? = null,
         choices: List<Choice>? = null,
         multiple: Boolean = false,
+        secret: Boolean = false,
         answer: (Boolean, String, List<String>) -> PromptDelegate.PromptResponse,
     ): GeckoResult<PromptDelegate.PromptResponse> {
         val result = GeckoResult<PromptDelegate.PromptResponse>()
         var done = false
         val kind = prompt.javaClass.simpleName
         android.util.Log.w("SheerPrompt", "asking: $kind")
-        val shown = Ask(title, message, yes, no, input, choices, multiple) { y, text, picked ->
+        val shown = Ask(title, message, yes, no, input, choices, multiple, secret = secret) { y, text, picked ->
             if (!done) {
                 done = true
                 if (input != null) browser.view?.requestFocus()
@@ -91,6 +93,45 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         question(prompt, "Send the form again?", "Reloading this page sends what you entered a second time.", "Send", "Cancel") { yes, _, _ ->
             prompt.confirm(if (yes) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
         }
+
+    /** The engine offers saved logins for a field the person tapped: show them, and fill the one they pick. */
+    override fun onLoginSelect(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opts = request.options
+        if (opts.isEmpty()) return GeckoResult.fromValue(request.dismiss())
+        val rows = opts.mapIndexed { i, o ->
+            val name = if ((o.hint and Autocomplete.SelectOption.Hint.GENERATED) != 0) "Use a strong password" else o.value.username.ifEmpty { "(no username)" }
+            Choice(i.toString(), name)
+        }
+        return question(request, "Fill from Bitwarden", "Choose a login for $site.", "OK", "Cancel", choices = rows) { yes, _, picked ->
+            val n = picked.firstOrNull()?.toIntOrNull()
+            if (!yes || n == null || n !in opts.indices) request.dismiss() else request.confirm(opts[n])
+        }
+    }
+
+    /** A form with a new or changed password was sent. Ask, then the engine hands the login to [BwStorage], which puts it in the vault. */
+    override fun onLoginSave(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opt = request.options.firstOrNull()
+        if (opt == null || tab.incognito || !Bitwarden.canSave(app)) return GeckoResult.fromValue(request.dismiss())
+        val e = opt.value
+        val out = GeckoResult<PromptDelegate.PromptResponse>()
+        Bitwarden.ensureUnlocked("Unlock Bitwarden to save this password") { ok ->
+            if (!ok) {
+                out.complete(request.dismiss())
+            } else {
+                val update = Bitwarden.wouldUpdate(e)
+                val who = if (e.username.isEmpty()) "this login" else e.username
+                question(
+                    request, if (update) "Update the password?" else "Save the password?",
+                    if (update) "Replace the saved password for $who on $site in Bitwarden?" else "Save $who on $site in Bitwarden?",
+                    if (update) "Update" else "Save", "Not now",
+                ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }.accept(
+                    GeckoResult.Consumer<PromptDelegate.PromptResponse> { out.complete(it) },
+                    GeckoResult.Consumer<Throwable> { out.complete(request.dismiss()) },
+                )
+            }
+        }
+        return out
+    }
 
     /** A <select> list. Without this the dropdown never opens. */
     override fun onChoicePrompt(session: GeckoSession, prompt: PromptDelegate.ChoicePrompt): GeckoResult<PromptDelegate.PromptResponse>? {

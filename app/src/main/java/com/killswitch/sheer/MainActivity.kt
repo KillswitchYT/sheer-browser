@@ -2,6 +2,9 @@ package com.killswitch.sheer
 
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.app.PictureInPictureParams
+import android.util.Rational
+import androidx.lifecycle.Lifecycle
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.res.Configuration
@@ -54,7 +57,9 @@ class MainActivity : ComponentActivity() {
         // The system bars are always hidden (see hideBars), so a fullscreen video only turns the screen.
         browser.setImmersive = { on ->
             requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            armPip(on)
         }
+        Media.onShape = { if (com.killswitch.sheer.ui.UiPrefs.fullscreen) armPip(true) }
         browser.filePicker = { types, multiple, cb ->
             val mimes = types.filter { it.isNotBlank() }
             val i = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -161,6 +166,33 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         browser.resume()
         FrameMeter.attach(this)
+    }
+
+    /** The window a fullscreen video shrinks into: the video's own shape (Android only accepts 1:2.39 to 2.39:1). */
+    private fun pipParams(auto: Boolean): PictureInPictureParams {
+        val ratio = (Media.pipW.coerceAtLeast(1).toFloat() / Media.pipH.coerceAtLeast(1)).coerceIn(0.45f, 2.3f)
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(auto)
+        return b.build()
+    }
+
+    /** On Android 12 and later a fullscreen video enters the window by itself when the person goes home; this sets that up and takes it away again. */
+    private fun armPip(fullscreen: Boolean) {
+        try { setPictureInPictureParams(pipParams(fullscreen && Settings.pip(this))) } catch (e: Exception) { }
+    }
+
+    /** Android 8 to 11: no automatic entry, so go into the window when the person leaves with a fullscreen video. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && com.killswitch.sheer.ui.UiPrefs.fullscreen && Settings.pip(this)) {
+            try { enterPictureInPictureMode(pipParams(false)) } catch (e: Exception) { }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // The little window was closed with its X: the app is not on screen, so the video must not play on unseen.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) Media.pause()
     }
 
     override fun onStop() {

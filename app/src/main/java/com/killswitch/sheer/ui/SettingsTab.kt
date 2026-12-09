@@ -249,6 +249,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
     var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
+    var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
     var sugOnline by remember { mutableStateOf(Settings.onlineSuggest(ctx)) }
     var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
@@ -335,8 +336,9 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onN
         }
 
         item {
-            Section(5, seen, "Browsing", "Page gestures, and links that belong to other apps.") {
+            Section(5, seen, "Browsing", "Page gestures, video, and links that belong to other apps.") {
                 ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
+                ToggleRow("Picture in picture", "A fullscreen video keeps playing in a small window when you leave Sheer.", pipOn, false) { pipOn = it; Settings.flag(ctx, "pip", it) }
                 Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, false) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
                 Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
                 Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }

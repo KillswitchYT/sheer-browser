@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.PanZoomController
 import kotlin.math.abs
@@ -49,13 +50,17 @@ class SheerGeckoView(c: Context) : GeckoView(c) {
                 val s = session ?: return false
                 requestFocus()
                 val id = ++touchId
-                s.panZoomController.onTouchEventForDetailResult(ev).accept { d ->
-                    if (id == touchId && d != null) {
-                        val result = d.handledResult()
-                        armed = (d.scrollableDirections() and PanZoomController.SCROLLABLE_FLAG_TOP) == 0 &&
-                            (result == PanZoomController.INPUT_RESULT_UNHANDLED || result == PanZoomController.INPUT_RESULT_HANDLED)
-                    }
-                }
+                // Both callbacks given: an error in the engine's answer must end here and never reach an uncaught handler.
+                s.panZoomController.onTouchEventForDetailResult(ev).accept(
+                    GeckoResult.Consumer<PanZoomController.InputResultDetail> { d ->
+                        if (id == touchId && d != null) {
+                            val result = d.handledResult()
+                            armed = (d.scrollableDirections() and PanZoomController.SCROLLABLE_FLAG_TOP) == 0 &&
+                                (result == PanZoomController.INPUT_RESULT_UNHANDLED || result == PanZoomController.INPUT_RESULT_HANDLED)
+                        }
+                    },
+                    GeckoResult.Consumer<Throwable> { armed = false },
+                )
                 return true
             }
             MotionEvent.ACTION_MOVE -> {

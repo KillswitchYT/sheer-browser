@@ -339,6 +339,8 @@ class Browser(private val app: Context) {
         s.promptDelegate = null
         s.permissionDelegate = null
         s.historyDelegate = null
+        if (Media.tab === t) Media.session?.let { Media.deactivate(it) }
+        s.mediaSessionDelegate = null
         s.close()
         t.session = null
     }
@@ -449,6 +451,7 @@ class Browser(private val app: Context) {
     private fun attach(t: BTab, s: GeckoSession) {
         s.promptDelegate = PagePrompts(app, this, t)
         s.permissionDelegate = PagePermissions(this, t)
+        s.mediaSessionDelegate = SheerMedia(t)
         s.translationsSessionDelegate = Translate.delegate(t)
         // Tells the glass bars that the page is moving, so they can go easy on the GPU until it rests.
         s.scrollDelegate = object : GeckoSession.ScrollDelegate {

@@ -64,6 +64,9 @@ object Settings {
 
     /** Fetch big files over several connections at once. On by default. */
     fun fastDownloads(c: Context) = int(c, "fastdl", 1) == 1
+    /** A fullscreen video keeps playing in a small window when the person leaves the app. */
+    fun pip(c: Context) = int(c, "pip", 1) == 1
+
     fun pullRefresh(c: Context) = int(c, "pullr", 1) == 1
 
     /** Ask the search engine for suggestions while typing. Off by default: the engine would see every letter. */

@@ -8,6 +8,7 @@ class SheerApp : Application() {
         super.onCreate()
         CrashLog.install(this)
         Keep.app = this
+        Media.app = this
     }
 
     val browser: Browser by lazy { Browser(this) }

@@ -68,7 +68,7 @@ object Bitwarden {
 
     private fun post(r: () -> Unit) { main.post { try { r() } catch (t: Throwable) { Log.w(TAG, "callback failed", t) } } }
     private fun bump() = post { version++ }
-    private fun setStatus(s: String?) = post { status = s }
+    private fun showStatus(s: String?) = post { status = s }
 
     /** Runs [block] on the background thread. Whatever goes wrong, including running out of memory in the key stretching, ends here and never reaches the app. */
     private fun bg(label: String, onFail: (String) -> Unit = {}, block: () -> Unit) {
@@ -229,7 +229,7 @@ object Bitwarden {
                 } catch (t: Throwable) { Log.w(TAG, "vault cache unreadable", t); f.delete() }
             }
             post { status = null; version++; cb(null) }
-            if (stale) try { doSync(ctx) } catch (e: BwError) { Log.w(TAG, "background sync: ${e.message}"); setStatus(null) }
+            if (stale) try { doSync(ctx) } catch (e: BwError) { Log.w(TAG, "background sync: ${e.message}"); showStatus(null) }
         }
     }
 
@@ -286,7 +286,7 @@ object Bitwarden {
     private fun doSync(c: Context) {
         val a = acct ?: return
         val keys = user ?: return
-        setStatus("Syncing...")
+        showStatus("Syncing...")
         val text = withToken(c) { client(a).sync(it) }
         val j = JSONObject(text)
         val i = BwVault.index(j, keys)
@@ -381,7 +381,7 @@ object Bitwarden {
             var problem: String? = null
             val s = sync ?: JSONObject().put("ciphers", JSONArray())
             for ((n, l) in list.withIndex()) {
-                if (n % 5 == 0) setStatus("Importing ${n + 1} of ${list.size}...")
+                if (n % 5 == 0) showStatus("Importing ${n + 1} of ${list.size}...")
                 val host = BwVault.hostOf(l.url)
                 if (host == null) { failed++; continue }
                 if (!have.add(host + "\u0000" + l.username + "\u0000" + l.password)) { skipped++; continue }
@@ -443,12 +443,12 @@ object Bitwarden {
         private var hints: Map<Int, String> = emptyMap()
 
         fun start() {
-            Bitwarden.setStatus("Contacting ${server.label}...")
+            Bitwarden.showStatus("Contacting ${server.label}...")
             Bitwarden.bg("login", onFail = { fail(it) }) {
                 val p = pw ?: return@bg
                 val k = client.prelogin(email)
                 kdf = k
-                Bitwarden.setStatus("Working out your key, a few seconds...")
+                Bitwarden.showStatus("Working out your key, a few seconds...")
                 val m = BwCrypto.masterKey(p, email, k)
                 mk = m
                 hash = BwCrypto.loginHash(m, p)
@@ -466,7 +466,7 @@ object Bitwarden {
             Bitwarden.bg("email code") { try { client.sendEmailCode(email, h) } catch (e: BwError) { Log.w(TAG, "email code request: ${e.message}") } }
         }
 
-        fun cancel() { wipe(); Bitwarden.setStatus(null) }
+        fun cancel() { wipe(); Bitwarden.showStatus(null) }
 
         private fun wipe() { mk?.fill(0); mk = null; hash = null; pw = null }
 
@@ -474,7 +474,7 @@ object Bitwarden {
 
         private fun attempt() {
             val h = hash ?: return
-            Bitwarden.setStatus("Logging in...")
+            Bitwarden.showStatus("Logging in...")
             when (val r = client.login(email, h, step, otp)) {
                 is BwLoginResult.Ok -> finish(r)
                 is BwLoginResult.TwoFactor -> { providers = r.providers; hints = r.hints; Bitwarden.post { Bitwarden.status = null; ui.twoFactor(r.providers, r.hints, null) } }
@@ -499,7 +499,7 @@ object Bitwarden {
             Bitwarden.saveAccount(ctx)
             Bitwarden.sync = null
             Bitwarden.idx = BwIndex(emptyList(), 0, 0, 0)
-            Bitwarden.setStatus("Reading your vault...")
+            Bitwarden.showStatus("Reading your vault...")
             try { Bitwarden.doSync(ctx) } catch (e: BwError) {
                 if (e.kind == BwError.Kind.Unsupported) {
                     // An account Sheer cannot read is not kept: no half-working state.

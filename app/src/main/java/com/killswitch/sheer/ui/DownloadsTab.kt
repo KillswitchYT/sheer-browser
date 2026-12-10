@@ -338,10 +338,6 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                         ) { BasicText(label, style = ts(14f, if (on) Aura.Text else Aura.Muted, FontWeight.Bold)) }
                     }
-                    Box(
-                        Modifier.background(Aura.overlay(.08f), RoundedCornerShape(50)).pressable { PartsMerge.begin(browser, ctx) }
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                    ) { BasicText("Join parts", style = ts(14f, Aura.Text, FontWeight.Bold)) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -358,6 +354,14 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
                             inner()
                         },
                     )
+                }
+                // Not at the end of the swiping filter row, where it was never seen.
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Box(
+                        Modifier.background(Aura.overlay(.08f), RoundedCornerShape(50)).pressable { PartsMerge.begin(browser, ctx) }
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) { BasicText("Join parts", style = ts(14f, Aura.Text, FontWeight.Bold)) }
                 }
             }
         }

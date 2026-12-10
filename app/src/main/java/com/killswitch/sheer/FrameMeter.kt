@@ -113,7 +113,6 @@ object FrameMeter {
         val files = runCatching { oat.walkTopDown().filter { it.isFile }.toList() }.getOrDefault(emptyList())
         fun mb(b: Long) = String.format(Locale.US, "%.1f MB", b / 1048576.0)
         val odex = files.filter { it.name.endsWith(".odex") }.sumOf { it.length() }
-        val vdex = files.filter { it.name.endsWith(".vdex") }.sumOf { it.length() }
         // What this running process really loaded, from the kernel's own list of mapped files. It does not depend on being allowed to
         // read the files, and the executable part of the .odex is the compiled code.
         var live = 0L
@@ -135,7 +134,7 @@ object FrameMeter {
             files.isEmpty() && seen.isEmpty() -> "Could not read the compiled code on this phone."
             else -> "Nothing is compiled. Sheer's own code runs interpreted and is compiled on the fly while you use it, which is slow."
         }
-        return "Installed $age.\n\nOn disk: compiled ${mb(odex)}, checked ${mb(vdex)}\nIn use now: compiled ${mb(live)}\nFiles in use: ${seen.joinToString().ifEmpty { "none" }}\n\n$verdict\n\n" +
+        return "Installed $age.\n\nIn use now: compiled ${mb(live)}\nFiles in use: ${seen.joinToString().ifEmpty { "none" }}\n\n$verdict\n\n" +
             "Every update starts again from nothing. Android compiles the app while the phone is idle and charging."
     }
 }

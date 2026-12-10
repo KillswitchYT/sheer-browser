@@ -51,6 +51,8 @@ ciphers += [
   {"id": "c6", "type": 1, "organizationId": None, "deleteDate": None, "reprompt": 1, "name": U("Reprompt me"),
    "login": {"username": U("carol"), "password": U("hunter2"), "uris": [{"uri": U("https://other.test"), "match": None}]}},
 ]
+ciphers.append({"id": "c7", "type": 1, "organizationId": None, "deleteDate": None, "reprompt": 0, "name": U("Matches"),
+   "login": {"username": U("erin"), "password": U("pw7"), "uris": [{"uri": U("https://never.test"), "match": 5}, {"uri": U("https://ok.test"), "match": None}]}})
 sync = {"profile": {"id": "p"}, "ciphers": ciphers, "folders": []}
 
 def kt(name, val):

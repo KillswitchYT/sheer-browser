@@ -104,11 +104,12 @@ fun bwTests() {
     section("Bitwarden vault reading")
     val sync = JSONObject(BwVectors.SYNC)
     val idx = BwVault.index(sync, user)
-    check("two personal logins are usable, the shared one, the trashed one and the card are not (${idx.logins.size}/${idx.shared}/${idx.other})", idx.logins.size == 3 && idx.shared == 1 && idx.other == 1 && idx.unreadable == 0)
+    check("two personal logins are usable, the shared one, the trashed one and the card are not (${idx.logins.size}/${idx.shared}/${idx.other})", idx.logins.size == 4 && idx.shared == 1 && idx.other == 1 && idx.unreadable == 0)
     val c1 = idx.logins.first { it.id == "c1" }; val c2 = idx.logins.first { it.id == "c2" }
     check("plain item: name, username, both addresses", c1.name == "Example" && c1.username == "alice" && c1.uris == listOf("https://login.example.com/signin", "example.org"))
     check("plain item password", BwVault.password(c1) == "s3cret-1")
     check("item with its own key: everything decrypts, quotes and backslash survive", c2.name == "Bank \u00e9" && c2.username == "bob@bank.test" && BwVault.password(c2) == "p\u00e4ss\"word\\1")
+    check("an address set to \"never match\" is not offered for filling", idx.logins.first { it.id == "c7" }.uris == listOf("https://ok.test") && BwVault.forDomain(idx.logins, "never.test").isEmpty())
     check("reprompt flag is read", idx.logins.first { it.id == "c6" }.reprompt && !c1.reprompt)
     check("domain match: base domain finds the subdomain item", BwVault.forDomain(idx.logins, "example.com").map { it.first.id } == listOf("c1"))
     check("domain match: a bare address like example.org matches too", BwVault.forDomain(idx.logins, "example.org").map { it.first.id } == listOf("c1"))
@@ -129,6 +130,8 @@ fun bwTests() {
         check("update of an item with its own key: new password uses the item key, other fields untouched",
             BwCrypto.decryptString(ul.getString("password"), itemKeys) == "new-pass" && ul.getString("username") == c2.raw.getJSONObject("login").getString("username") &&
                 upd.getString("notes") == c2.raw.getString("notes") && upd.getString("key") == c2.raw.getString("key") && !upd.has("id") && ul.has("passwordRevisionDate"))
+        val named = BwVault.buildUpdate(c1, "p2", "alice2").getJSONObject("login")
+        check("update can add or change the user name too", BwCrypto.decryptString(named.getString("username"), user) == "alice2" && BwCrypto.decryptString(named.getString("password"), user) == "p2")
         val hist = upd.getJSONArray("passwordHistory")
         check("update keeps the old password in the password history", hist.length() == 1 && BwCrypto.decryptString(hist.getJSONObject(0).getString("password"), itemKeys) == "p\u00e4ss\"word\\1")
         val copy = JSONObject(BwVectors.SYNC)
@@ -159,7 +162,7 @@ fun bwTests() {
         check("the token request carries client id, device fields and scope",
             f.lastForm["client_id"] == "cli" && f.lastForm["deviceIdentifier"] == "dev-1" && f.lastForm["deviceType"] == "8" && f.lastForm["scope"] == "api offline_access" && f.lastForm["grant_type"] == "password")
         val text = c.sync("A1")
-        check("sync returns the vault text", JSONObject(text).getJSONArray("ciphers").length() == 6)
+        check("sync returns the vault text", JSONObject(text).getJSONArray("ciphers").length() == 7)
         check("a bad token is reported as expired so it can be refreshed", (runCatching { c.sync("bad") }.exceptionOrNull() as? BwError)?.kind == BwError.Kind.Locked)
         check("refresh gives a new access token", c.refresh("R1").access == "A2")
         val wrong = c.login("a@b.c", "nope") as? BwLoginResult.Wrong

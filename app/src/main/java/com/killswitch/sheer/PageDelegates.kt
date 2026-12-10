@@ -36,6 +36,21 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         multiple: Boolean = false,
         secret: Boolean = false,
         answer: (Boolean, String, List<String>) -> PromptDelegate.PromptResponse,
+    ): GeckoResult<PromptDelegate.PromptResponse> =
+        questionAsync(prompt, title, message, yes, no, input, choices, multiple, secret) { y, text, picked, done -> done(answer(y, text, picked)) }
+
+    /** Like [question], but the answer may be given later (after the vault unlocks or a save finishes): [decide] calls `done` with the response. */
+    private fun questionAsync(
+        prompt: PromptDelegate.BasePrompt,
+        title: String,
+        message: String = "",
+        yes: String = "OK",
+        no: String? = null,
+        input: String? = null,
+        choices: List<Choice>? = null,
+        multiple: Boolean = false,
+        secret: Boolean = false,
+        decide: (Boolean, String, List<String>, (PromptDelegate.PromptResponse) -> Unit) -> Unit,
     ): GeckoResult<PromptDelegate.PromptResponse> {
         val result = GeckoResult<PromptDelegate.PromptResponse>()
         var done = false
@@ -45,7 +60,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
             if (!done) {
                 done = true
                 if (input != null) browser.view?.requestFocus()
-                runCatching { result.complete(answer(y, text, picked)) }
+                runCatching { decide(y, text, picked) { r -> result.complete(r) } }
                     .onSuccess { android.util.Log.w("SheerPrompt", "answered: $kind yes=$y") }
                     .onFailure { android.util.Log.w("SheerPrompt", "answer failed: $kind", it) }
             } else {
@@ -94,17 +109,40 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
             prompt.confirm(if (yes) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
         }
 
-    /** The engine offers saved logins for a field the person tapped: show them, and fill the one they pick. */
+    /**
+     * The engine offers saved logins for a field the person tapped, and sometimes a strong new password. A strong password is saved to the vault FIRST
+     * (with this page's address) and only put into the form once that worked, so a password that was never kept is never used. In a private tab, or with
+     * saving switched off, it is filled without saving.
+     */
     override fun onLoginSelect(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<PromptDelegate.PromptResponse>? {
         val opts = request.options
         if (opts.isEmpty()) return GeckoResult.fromValue(request.dismiss())
-        val rows = opts.mapIndexed { i, o ->
-            val name = if ((o.hint and Autocomplete.SelectOption.Hint.GENERATED) != 0) "Use a strong password" else o.value.username.ifEmpty { "(no username)" }
-            Choice(i.toString(), name)
-        }
-        return question(request, "Fill from Bitwarden", "Choose a login for $site.", "OK", "Cancel", choices = rows) { yes, _, picked ->
+        fun generated(o: Autocomplete.LoginSelectOption) = (o.hint and Autocomplete.SelectOption.Hint.GENERATED) != 0
+        val rows = opts.mapIndexed { i, o -> Choice(i.toString(), if (generated(o)) "Make a strong password and save it" else o.value.username.ifEmpty { "(no username)" }) }
+        return questionAsync(request, "Fill from Bitwarden", "Choose a login for $site.", "OK", "Cancel", choices = rows) { yes, _, picked, done ->
             val n = picked.firstOrNull()?.toIntOrNull()
-            if (!yes || n == null || n !in opts.indices) request.dismiss() else request.confirm(opts[n])
+            if (!yes || n == null || n !in opts.indices) {
+                done(request.dismiss())
+            } else if (!generated(opts[n]) || tab.incognito || !Bitwarden.canSave(app)) {
+                done(request.confirm(opts[n]))
+            } else {
+                val opt = opts[n]
+                val origin = BwVault.originOf(tab.url)
+                Bitwarden.ensureUnlocked("Unlock Bitwarden to save the new password") { ok ->
+                    if (!ok || origin == null) {
+                        done(request.dismiss())
+                    } else {
+                        Bitwarden.saveGenerated(origin, opt.value.password) { err ->
+                            if (err == null) {
+                                done(request.confirm(opt))
+                            } else {
+                                Bitwarden.notice("The new password was not saved", "$err\n\nIt was not put into the form, so you will not lose track of it.")
+                                done(request.dismiss())
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -319,48 +319,76 @@ object Bitwarden {
         ensureUnlocked("Unlock Bitwarden to fill this page") { ok -> cb(if (ok) fillFor(domain) else emptyArray()) }
     }
 
-    private fun existing(e: Autocomplete.LoginEntry): BwEntry? {
+    /** An item for the same site: by the engine's id, then by user name, then a nameless one with the same password (a strong password saved before the form was sent). */
+    private fun findExisting(guid: String?, origin: String, username: String, password: String): BwEntry? {
         val i = idx ?: return null
-        e.guid?.let { g -> i.logins.firstOrNull { it.id == g }?.let { return it } }
-        val host = BwVault.hostOf(e.origin) ?: return null
-        return i.logins.firstOrNull { it.username == e.username && it.uris.any { u -> BwVault.hostOf(u) == host } }
+        if (guid != null) i.logins.firstOrNull { it.id == guid }?.let { return it }
+        val host = BwVault.hostOf(origin) ?: return null
+        val same = i.logins.filter { it.uris.any { u -> BwVault.hostOf(u) == host } }
+        return same.firstOrNull { it.username == username } ?: same.firstOrNull { it.username.isEmpty() && BwVault.password(it) == password }
     }
 
-    /** True when saving this would change a login that is already there (so the question says "Update"). */
-    fun wouldUpdate(e: Autocomplete.LoginEntry): Boolean = existing(e) != null
+    /** True when saving this would replace a different password (so the question says "Update"). */
+    fun wouldUpdate(e: Autocomplete.LoginEntry): Boolean {
+        val m = findExisting(e.guid, e.origin, e.username, e.password) ?: return false
+        return BwVault.password(m) != e.password
+    }
 
     private var lastSaved = ""
     private var lastSavedAt = 0L
 
-    /** The engine says a login was saved (the person said yes, or picked a suggested password). Creates or updates the item. */
+    /** Writes a cipher the server just sent back into the cached vault, on [io]. */
+    private fun store(ctx: Context, reply: JSONObject, keys: BwKeys) {
+        val s = sync ?: JSONObject().put("ciphers", JSONArray())
+        BwVault.merge(s, reply)
+        sync = s
+        idx = BwVault.index(s, keys)
+        write(File(dir(ctx), "vault.bin"), wrap(s.toString().toByteArray()))
+        syncedAt = System.currentTimeMillis()
+        bump()
+    }
+
+    /** The engine says a login was saved (the person said yes). Creates the item, or changes the password, or adds the user name to a nameless item. */
     fun saveLogin(e: Autocomplete.LoginEntry) {
         val ctx = app ?: return
-        if (e.password.isEmpty() || acct == null) return
+        if (e.password.isNullOrEmpty() || e.origin.isNullOrEmpty() || acct == null) return // a strong password arrives here with no site: saveGenerated has it already
         val key = e.origin + "\u0000" + e.username + "\u0000" + e.password
         val now = SystemClock.elapsedRealtime()
         if (key == lastSaved && now - lastSavedAt < 10_000) return
         lastSaved = key; lastSavedAt = now
-        val origin = e.origin; val username = e.username; val password = e.password; val guid = e.guid
+        val origin = e.origin; val username = e.username ?: ""; val password = e.password; val guid = e.guid
         bg("save", onFail = { notice("The password was not saved", it) }) {
             val keys = user ?: throw BwError("Bitwarden is locked, so the password was not saved. Unlock it and try again.")
             val a = acct ?: return@bg
-            val mine = idx?.logins?.firstOrNull { it.id == guid }
-                ?: idx?.logins?.firstOrNull { it.username == username && it.uris.any { u -> BwVault.hostOf(u) != null && BwVault.hostOf(u) == BwVault.hostOf(origin) } }
+            val mine = findExisting(guid, origin, username, password)
             val reply: JSONObject = if (mine != null) {
-                if (BwVault.password(mine) == password) return@bg
-                val body = BwVault.buildUpdate(mine, password)
+                val samePassword = BwVault.password(mine) == password
+                val fillName = mine.username.isEmpty() && username.isNotEmpty()
+                if (samePassword && !fillName) return@bg
+                val body = BwVault.buildUpdate(mine, password, if (fillName) username else null)
                 withToken(ctx) { client(a).updateCipher(it, mine.id, body) }
             } else {
                 val body = BwVault.buildCreate(origin, username, password, keys)
                 withToken(ctx) { client(a).createCipher(it, body) }
             }
-            val s = sync ?: JSONObject().put("ciphers", JSONArray())
-            BwVault.merge(s, reply)
-            sync = s
-            idx = BwVault.index(s, keys)
-            write(File(dir(ctx), "vault.bin"), wrap(s.toString().toByteArray()))
-            syncedAt = System.currentTimeMillis()
-            bump()
+            store(ctx, reply, keys)
+        }
+    }
+
+    /**
+     * Keeps a strong password the engine made, BEFORE it is put into a form, so it can never be lost. [cb] gets null when it is saved, else the reason.
+     * The item has the site and no user name yet; when the form is sent and the person says yes to "Save the password?", the user name is added to it.
+     */
+    fun saveGenerated(origin: String, password: String, cb: (String?) -> Unit) {
+        val ctx = app ?: return cb("Sheer is not ready")
+        if (acct == null) return cb("There is no Bitwarden account")
+        bg("save generated", onFail = { cb(it) }) {
+            val keys = user ?: throw BwError("Bitwarden is locked")
+            val a = acct ?: return@bg
+            val body = BwVault.buildCreate(origin, "", password, keys)
+            val reply = withToken(ctx) { client(a).createCipher(it, body) }
+            store(ctx, reply, keys)
+            post { cb(null) }
         }
     }
 

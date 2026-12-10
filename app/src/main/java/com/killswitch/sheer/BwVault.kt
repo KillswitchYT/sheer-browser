@@ -44,7 +44,9 @@ object BwVault {
                 val uris = ArrayList<String>()
                 val ua = login?.arr("uris")
                 if (ua != null) for (k in 0 until ua.length()) {
-                    BwCrypto.tryDecryptString(ua.optJSONObject(k)?.str("uri"), itemKeys)?.let { if (it.isNotBlank()) uris.add(it.trim()) }
+                    val u = ua.optJSONObject(k)
+                    if (u?.int("match") == 5) continue // match detection "never": the person said not to fill this address
+                    BwCrypto.tryDecryptString(u?.str("uri"), itemKeys)?.let { if (it.isNotBlank()) uris.add(it.trim()) }
                 }
                 list.add(BwEntry(id, name, username, uris, c, itemKeys, (c.int("reprompt") ?: 0) != 0))
             } catch (e: BwError) { bad++ } catch (e: java.security.GeneralSecurityException) { bad++ }
@@ -113,7 +115,7 @@ object BwVault {
      * Request body to change one password. Starts from the item the server sent (so notes, custom fields, extra addresses and
      * passkeys stay as they are), changes only the password, and records the old one in the item's password history.
      */
-    fun buildUpdate(e: BwEntry, newPassword: String): JSONObject {
+    fun buildUpdate(e: BwEntry, newPassword: String, newUsername: String? = null): JSONObject {
         val src = e.raw
         val body = JSONObject()
         for (k in UPDATE_KEYS) { val real = src.key(k) ?: continue; body.put(k, src.get(real)) }
@@ -121,6 +123,7 @@ object BwVault {
         val login = JSONObject(body.getJSONObject(loginKey).toString())
         val oldEnc = login.str("password")
         login.put("password", BwCrypto.encryptString(newPassword, e.keys))
+        if (newUsername != null) login.put("username", BwCrypto.encryptString(newUsername, e.keys))
         login.put("passwordRevisionDate", now())
         body.put(loginKey, login)
         if (oldEnc != null) {

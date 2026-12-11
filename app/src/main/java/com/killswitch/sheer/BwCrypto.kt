@@ -68,8 +68,22 @@ object BwCrypto {
         return out
     }
 
+    /**
+     * The server tells the client how to stretch the password, so a hostile or hacked server could say "1 round" (the password hash it receives is then
+     * easy to crack offline) or "64 GiB" (the app freezes). Bitwarden's own clients enforce the same floor and ceiling.
+     */
+    fun checkKdf(k: BwKdf) {
+        val ok = when (k.type) {
+            0 -> k.iterations in 5000..2_000_000
+            1 -> k.iterations in 2..20 && k.memoryMib in 15..1024 && k.parallelism in 1..16
+            else -> throw BwError("This account uses a key setting (type ${k.type}) that Sheer does not know", BwError.Kind.Unsupported)
+        }
+        if (!ok) throw BwError("The server sent key settings outside Bitwarden's safe limits, so Sheer will not use them", BwError.Kind.Unsupported)
+    }
+
     /** Master key: PBKDF2-HMAC-SHA256(password, lowercase trimmed email) or Argon2id (salt = SHA-256 of that email). */
     fun masterKey(password: String, email: String, kdf: BwKdf): ByteArray {
+        checkKdf(kdf)
         val mail = email.trim().lowercase().toByteArray(Charsets.UTF_8)
         val pw = password.toByteArray(Charsets.UTF_8)
         return when (kdf.type) {

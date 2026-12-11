@@ -268,6 +268,7 @@ private fun PasswordRows() {
         LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), false) { BitwardenAsks.lockAfter(ctx) }
         LinkRow(Ic.Trash, "Remove the account from this phone", false) { BitwardenAsks.remove(ctx) }
     }
+    LinkRow(Ic.Lock, "Run a security check", false) { Bitwarden.securityCheck(ctx) { lines -> Bitwarden.notice("Security check", lines.joinToString("\n\n")) } }
 }
 
 @Composable

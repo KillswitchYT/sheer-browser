@@ -27,6 +27,7 @@ private class FakeBw(val loginHash: String, val keyStr: String, val sync: String
     var updatedId: String? = null
     var updated: JSONObject? = null
     var lastForm = HashMap<String, String>()
+    var preloginJson = """{"kdf":0,"kdfIterations":5000,"kdfMemory":null,"kdfParallelism":null}"""
     val srv: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val base get() = "http://127.0.0.1:${srv.address.port}"
 
@@ -49,7 +50,7 @@ private class FakeBw(val loginHash: String, val keyStr: String, val sync: String
                 if (h.getFirst("Bitwarden-Client-Name").isNullOrEmpty() || h.getFirst("Bitwarden-Client-Version").isNullOrEmpty() || h.getFirst("Device-Type").isNullOrEmpty()) missingHeaders = true
                 seen.add(x.requestMethod + " " + x.requestURI.path)
                 when (x.requestURI.path) {
-                    "/identity/accounts/prelogin" -> send(x, 200, """{"kdf":0,"kdfIterations":5000,"kdfMemory":null,"kdfParallelism":null}""")
+                    "/identity/accounts/prelogin" -> send(x, 200, preloginJson)
                     "/identity/connect/token" -> {
                         tokenCalls++
                         val f = form(x); lastForm = f
@@ -200,6 +201,7 @@ fun bwTests() {
     }
 
     importTests()
+    securityTests()
 }
 
 private fun importTests() {
@@ -234,4 +236,118 @@ private fun importTests() {
     val ch = FirefoxImport.logins("name,url,username,password,note\nGH,https://github.com,u,pw,\n")!!
     check("chrome style logins csv is found by header names", ch.size == 1 && ch[0].name == "GH" && ch[0].password == "pw")
     check("a csv without a login header is refused", FirefoxImport.logins("a,b\n1,2\n") == null && FirefoxImport.logins("") == null)
+}
+
+private fun throwsOnly(what: String, block: () -> Unit): Boolean = try { block(); true } catch (e: BwError) { true } catch (t: Throwable) { println("  UNEXPECTED ${t.javaClass.name} in $what: ${t.message}"); false }
+
+private fun mutate(o: Any?, r: java.util.Random, depth: Int = 0): Any? {
+    val roll = r.nextInt(100)
+    if (roll < 6) return listOf(JSONObject.NULL, 7, "x", true, JSONArray(), JSONObject(), "2.AAAA|BBBB|CCCC", "\u0000", -1, 1e300)[r.nextInt(10)]
+    return when (o) {
+        is JSONObject -> {
+            val c = JSONObject()
+            val names = o.names()
+            if (names != null) for (i in 0 until names.length()) {
+                val k = names.getString(i)
+                if (r.nextInt(100) < 4) continue
+                c.put(k, mutate(o.get(k), r, depth + 1))
+            }
+            c
+        }
+        is JSONArray -> { val c = JSONArray(); for (i in 0 until o.length()) if (r.nextInt(100) >= 4) c.put(mutate(o.get(i), r, depth + 1)); c }
+        else -> o
+    }
+}
+
+private fun securityTests() {
+    section("Security: limits, hostile input, look-alike sites")
+    val pw = "pw"; val mail = "a@b.c"
+    fun refuses(k: BwKdf) = runCatching { BwCrypto.masterKey(pw, mail, k) }.exceptionOrNull() is BwError
+    check("key settings: a 1 round PBKDF2 (cheap to crack) is refused", refuses(BwKdf(0, 1)) && refuses(BwKdf(0, 4999)))
+    check("key settings: absurd PBKDF2 rounds are refused at once", refuses(BwKdf(0, Int.MAX_VALUE)) && refuses(BwKdf(0, 2_000_001)))
+    check("key settings: Argon2 too weak, too heavy or too wide is refused", refuses(BwKdf(1, 1, 64, 4)) && refuses(BwKdf(1, 3, 14, 4)) && refuses(BwKdf(1, 3, 2048, 4)) && refuses(BwKdf(1, 3, 64, 0)) && refuses(BwKdf(1, 3, 64, 99)) && refuses(BwKdf(1, 99, 64, 4)))
+    check("key settings: an unknown type is refused", refuses(BwKdf(7, 3, 64, 4)))
+    check("key settings: Bitwarden's own floor still works (PBKDF2 5000, Argon2 2 rounds 15 MiB)", runCatching { BwCrypto.masterKey(pw, mail, BwKdf(0, 5000)); BwCrypto.masterKey(pw, mail, BwKdf(1, 2, 15, 1)) }.isSuccess)
+    run {
+        val f = FakeBw("h", BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = false, newDevice = false)
+        f.preloginJson = """{"kdf":0,"kdfIterations":999999999}"""
+        val c = BwClient(BwServer.custom(f.base), "d")
+        val t0 = System.currentTimeMillis()
+        val k = c.prelogin("a@b.c")
+        val e = runCatching { BwCrypto.masterKey("x", "a@b.c", k) }.exceptionOrNull()
+        check("a hostile server asking for a billion rounds is refused in no time", e is BwError && System.currentTimeMillis() - t0 < 3000)
+        f.stop()
+    }
+
+    val user = BwKeys.of(unhex(BwVectors.USER_KEY))
+    val r = java.util.Random(20261211)
+    val alphabet = "AB+/=0189.|2 7zZ\u00e9\n"
+    var ok = true
+    repeat(4000) {
+        val len = r.nextInt(120)
+        val sb = StringBuilder(if (r.nextBoolean()) "2." else "")
+        repeat(len) { sb.append(alphabet[r.nextInt(alphabet.length)]) }
+        if (!throwsOnly("random EncString") { BwCrypto.decrypt(sb.toString(), user) }) ok = false
+    }
+    check("fuzz: 4000 random strings given to decrypt fail cleanly, none crash", ok)
+    ok = true
+    var accepted = 0
+    repeat(3000) {
+        val chars = BwVectors.ENC_HELLO.toCharArray()
+        when (r.nextInt(3)) {
+            0 -> chars[r.nextInt(chars.size)] = alphabet[r.nextInt(alphabet.length)]
+            1 -> { }
+            else -> { }
+        }
+        val str = if (r.nextInt(4) == 0) String(chars).substring(0, r.nextInt(chars.size)) else String(chars)
+        try { val got = BwCrypto.decryptString(str, user); if (got != null && got != "h\u00e9llo \u20ac") accepted++ } catch (e: BwError) { } catch (t: Throwable) { ok = false; println("  UNEXPECTED ${t.javaClass.name}") }
+    }
+    check("fuzz: changed or cut real strings never decrypt to anything else (${accepted} did)", ok && accepted == 0)
+
+    ok = true
+    val base = JSONObject(BwVectors.SYNC)
+    repeat(1500) {
+        val m = mutate(base, r) as? JSONObject ?: return@repeat
+        if (!throwsOnly("vault index") {
+                val idx = BwVault.index(m, user)
+                BwVault.forDomain(idx.logins, "example.com")
+                idx.logins.forEach { e -> BwVault.password(e); BwVault.buildUpdate(e, "n", "u") }
+                BwVault.merge(m, JSONObject().put("id", "q"))
+            }) ok = false
+    }
+    check("fuzz: 1500 damaged vaults (wrong types, missing parts, junk) never crash the reader", ok)
+
+    val nasty = "<>\"&;,\n\r aAhHrRef=#x0123456789</a></A>"
+    ok = true
+    repeat(600) {
+        val sb = StringBuilder(); repeat(r.nextInt(400)) { sb.append(nasty[r.nextInt(nasty.length)]) }
+        val t = sb.toString()
+        try { FirefoxImport.bookmarksHtml(t, 1L); FirefoxImport.csv(t); FirefoxImport.logins(t) } catch (e: Throwable) { ok = false; println("  UNEXPECTED ${e.javaClass.name} on import fuzz") }
+    }
+    check("fuzz: 600 junk files given to the Firefox import readers never crash them", ok)
+    fun fast(label: String, ms: Long, f: () -> Unit) { val t = System.currentTimeMillis(); f(); val d = System.currentTimeMillis() - t; check("$label (${d} ms)", d < ms) }
+    fast("crafted import: 400k opened anchors that never close", 2500) { FirefoxImport.bookmarksHtml("<A x>".repeat(400_000), 1L) }
+    fast("crafted import: 3 million ampersands in a title", 2500) { FirefoxImport.bookmarksHtml("<A HREF=\"https://a.test/\">" + "&".repeat(3_000_000) + "</A>", 1L) }
+    fast("crafted import: a 3 million character unterminated quote in a csv", 2500) { FirefoxImport.logins("url,username,password\n\"" + "x".repeat(3_000_000)) }
+    fast("big honest import: 100k bookmarks", 4000) { check("  all 100k read", FirefoxImport.bookmarksHtml((0 until 100_000).joinToString("\n") { "<DT><A HREF=\"https://s$it.test/p\" ADD_DATE=\"1600000000\">Site $it</A>" }, 1L).size == 100_000) }
+
+    val sync = JSONObject(BwVectors.SYNC)
+    val uris = listOf(
+        "https://example.com.evil.test/", "https://evilexample.com/", "https://example.com@evil.test/x", "https://user:pw@example.com/login",
+        "HTTPS://WWW.EXAMPLE.COM:8443/a", "example.com.", "https://notexample.com", "https://sub.example.com/", "javascript:alert(1)",
+        "https://evil.test/?u=example.com", "https://evil.test/example.com", "http://example.com", "androidapp://example.com", "https://example.com/../..", "ftp://example.com/",
+    )
+    val entries = uris.mapIndexed { i, u -> BwEntry("e$i", "n", "u", listOf(u), JSONObject(), user, false) }
+    val hit = BwVault.forDomain(entries, "example.com").map { it.second }.toSet()
+    val want = setOf("https://user:pw@example.com/login", "HTTPS://WWW.EXAMPLE.COM:8443/a", "https://sub.example.com/", "http://example.com", "https://example.com/../..")
+    check("look-alike sites: only real example.com addresses match (${hit.size}/${want.size})", hit == want)
+    check("look-alike sites: an empty or odd domain from the engine matches nothing", BwVault.forDomain(entries, "").isEmpty() && BwVault.forDomain(entries, "  ").isEmpty() && BwVault.forDomain(entries, "evil.test.example.com").isEmpty())
+    check("origins never include credentials, a path or a query", BwVault.originOf("https://user:pw@example.com/login?x=1") == "https://example.com" && BwVault.originOf("javascript:alert(1)") == null && BwVault.originOf("ftp://example.com/") == null)
+    check("a cipher key that is not 64 bytes is refused, not misused", runCatching { BwKeys.of(ByteArray(32)) }.exceptionOrNull() is BwError)
+    run {
+        val k = BwKeys(ByteArray(32) { 1 }, ByteArray(32) { 2 }); k.wipe()
+        check("wipe really zeroes both halves of a key", k.enc.all { it == 0.toByte() } && k.mac.all { it == 0.toByte() })
+        check("nothing of the vector vault is readable without the key (names are EncStrings)", !BwVectors.SYNC.contains("alice") && !BwVectors.SYNC.contains("s3cret"))
+    }
+    sync.length()
 }

@@ -14,8 +14,9 @@ object FirefoxImport {
         while (i < s.length) {
             val c = s[i]
             if (c == '&') {
-                val semi = s.indexOf(';', i)
-                if (semi in (i + 2)..(i + 9)) {
+                var semi = -1
+                for (k in (i + 2)..minOf(i + 9, s.length - 1)) if (s[k] == ';') { semi = k; break }
+                if (semi > 0) {
                     val e = s.substring(i + 1, semi)
                     val rep: String? = when {
                         e == "amp" -> "&"; e == "lt" -> "<"; e == "gt" -> ">"; e == "quot" -> "\""; e == "apos" -> "'"; e == "nbsp" -> " "
@@ -38,19 +39,33 @@ object FirefoxImport {
         return if (ms > fallback + 86_400_000L) fallback else ms
     }
 
-    private val anchor = Regex("<A\\s([^>]*)>(.*?)</A>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private fun attr(attrs: String, name: String): String? =
         Regex("(?:^|\\s)$name\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)
 
-    /** Bookmarks from the Netscape HTML that Firefox, Chrome and Edge export. Folders are dropped: Sheer's list is flat. */
+    private val tags = Regex("<[^>]*>")
+
+    /**
+     * Bookmarks from the Netscape HTML that Firefox, Chrome and Edge export. Folders are dropped: Sheer's list is flat.
+     * Scans in one pass with indexOf (no regex over the whole file), so a huge or crafted file cannot make it crawl.
+     */
     fun bookmarksHtml(html: String, now: Long): List<Mark> {
         val out = ArrayList<Mark>()
         val seen = HashSet<String>()
-        for (m in anchor.findAll(html)) {
-            val attrs = m.groupValues[1]
+        var i = 0
+        while (true) {
+            val a = html.indexOf("<a", i, ignoreCase = true)
+            if (a < 0) break
+            if (a + 2 >= html.length || !html[a + 2].isWhitespace()) { i = a + 2; continue }
+            val gt = html.indexOf('>', a + 2)
+            if (gt < 0) break
+            if (gt - a > 20000) { i = a + 2; continue }
+            val end = html.indexOf("</a>", gt + 1, ignoreCase = true)
+            if (end < 0) break
+            i = end + 4
+            val attrs = html.substring(a + 3, gt)
             val href = unescape(attr(attrs, "HREF") ?: continue).trim()
             if (!webUrl(href) || !seen.add(href)) continue
-            val title = unescape(m.groupValues[2].replace(Regex("<[^>]*>"), "")).trim()
+            val title = unescape(tags.replace(html.substring(gt + 1, minOf(end, gt + 1 + 4000)), "")).trim()
             out.add(Mark(href, title, dateMs(attr(attrs, "ADD_DATE"), now)))
         }
         return out

@@ -77,6 +77,7 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
         const val CLIENT_NAME = "cli"
         const val CLIENT_VERSION = "2026.9.0"
         const val DEVICE_TYPE = 8
+        const val MAX_REPLY = 100 * 1024 * 1024
     }
 
     class Reply(val status: Int, val body: String) {
@@ -109,7 +110,18 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
             }
             val code = c.responseCode
             val stream = if (code >= 400) c.errorStream else c.inputStream
-            val text = stream?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
+            // A reply is never bigger than a big vault; an endless one from a hostile server must not fill the phone's memory.
+            val text = stream?.use { st ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                while (true) {
+                    val n = st.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > MAX_REPLY) throw BwError("${server.label} sent a reply that is far too big, so Sheer stopped", BwError.Kind.Blocked)
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+            } ?: ""
             c.disconnect()
             return Reply(code, text)
         } catch (e: IOException) {

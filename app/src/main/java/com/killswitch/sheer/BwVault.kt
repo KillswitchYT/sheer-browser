@@ -61,7 +61,7 @@ object BwVault {
         val s = uri.trim()
         if (s.isEmpty()) return null
         val full = if (s.contains("://")) s else "https://$s"
-        if (!full.startsWith("http://") && !full.startsWith("https://")) return null
+        if (!full.startsWith("http://", true) && !full.startsWith("https://", true)) return null
         return try { URI(full).host?.lowercase()?.removePrefix("www.") } catch (e: Exception) { null }
     }
 
@@ -120,7 +120,7 @@ object BwVault {
         val body = JSONObject()
         for (k in UPDATE_KEYS) { val real = src.key(k) ?: continue; body.put(k, src.get(real)) }
         val loginKey = body.key("login") ?: throw BwError("This item has no login part")
-        val login = JSONObject(body.getJSONObject(loginKey).toString())
+        val login = JSONObject((body.optJSONObject(loginKey) ?: throw BwError("This item has no login part")).toString())
         val oldEnc = login.str("password")
         login.put("password", BwCrypto.encryptString(newPassword, e.keys))
         if (newUsername != null) login.put("username", BwCrypto.encryptString(newUsername, e.keys))

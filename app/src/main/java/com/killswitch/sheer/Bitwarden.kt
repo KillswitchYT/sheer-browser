@@ -1,10 +1,14 @@
 package com.killswitch.sheer
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.security.NetworkSecurityPolicy
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -25,6 +29,7 @@ import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -428,6 +433,63 @@ object Bitwarden {
             write(File(dir(ctx), "vault.bin"), wrap(s.toString().toByteArray()))
             syncedAt = System.currentTimeMillis()
             post { status = null; version++; done(added, skipped, failed, problem) }
+        }
+    }
+
+    // ---- security check ----
+
+    /**
+     * Checks that can be made on this phone, as lines that start with OK, NOTE or PROBLEM. Nothing here changes anything.
+     * (It cannot prove the app is secure: it looks for the mistakes that are easy to make and easy to see.)
+     */
+    @Suppress("DEPRECATION")
+    fun securityCheck(c: Context, cb: (List<String>) -> Unit) {
+        val ctx = c.applicationContext
+        bg("security check", onFail = { cb(listOf("PROBLEM The check itself failed: $it")) }) {
+            val out = ArrayList<String>()
+            fun ok(t: String) { out.add("OK: $t") }
+            fun note(t: String) { out.add("NOTE: $t") }
+            fun bad(t: String) { out.add("PROBLEM: $t") }
+            val flags = ctx.applicationInfo.flags
+            if ((flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) ok("this build is not debuggable") else bad("this build is debuggable, other apps with access could read its memory")
+            if ((flags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0) ok("Android backups are off, so no copy of the vault leaves the phone that way") else bad("Android backups are on")
+            if (!NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted) ok("plain http is blocked for the whole app") else bad("plain http is allowed")
+            val a = acct
+            if (a == null) {
+                note("no Bitwarden account is saved, so there is no stored vault data to check")
+            } else {
+                if (a.server.identity.startsWith("https://")) ok("the server address uses https (${a.server.label})") else bad("the server address is not https")
+                val k = a.kdf
+                if (k.type == 1) ok("key settings: Argon2id, ${k.iterations} rounds, ${k.memoryMib} MiB, ${k.parallelism} lanes")
+                else if (k.iterations >= 600_000) ok("key settings: PBKDF2, ${k.iterations} rounds") else note("your key setting is PBKDF2 with only ${k.iterations} rounds. Bitwarden now recommends 600000 or Argon2id: raise it in the web vault under Account settings, Security, Keys")
+                for (name in listOf("account.bin", "vault.bin")) {
+                    val f = File(dir(ctx), name)
+                    if (!f.exists()) { note("$name does not exist yet"); continue }
+                    val b = f.readBytes()
+                    val text = String(b, Charsets.ISO_8859_1)
+                    val plain = text.contains("ciphers") || text.contains("access_token") || text.contains("refresh") || text.contains(a.email) || b[0].toInt() != 12
+                    if (plain) bad("$name looks readable or is not wrapped by the Keystore") else ok("$name is encrypted on disk (${b.size} bytes, no readable email or tokens)")
+                }
+            }
+            try {
+                val k = wrapKey()
+                val info = SecretKeyFactory.getInstance(k.algorithm, "AndroidKeyStore").getKeySpec(k, KeyInfo::class.java) as KeyInfo
+                if (k.encoded == null) ok("the Keystore key cannot be read out of the phone") else bad("the Keystore key can be exported")
+                if (info.isInsideSecureHardware) ok("the Keystore key is inside secure hardware") else note("the Keystore key is software-backed on this phone (normal on some devices)")
+            } catch (t: Throwable) { bad("could not examine the Keystore key: ${t.javaClass.simpleName}") }
+            val t = BwKeys(ByteArray(32) { 1 }, ByteArray(32) { 2 }); t.wipe()
+            if (t.enc.all { it == 0.toByte() } && t.mac.all { it == 0.toByte() }) ok("wiping a key really zeroes it in memory") else bad("wiping a key does not zero it")
+            if (user == null) ok("the vault is locked: no key is in memory right now") else note("the vault is unlocked right now. Lock it, wait, and run this again to see the locked state")
+            try {
+                val p = ProcessBuilder("logcat", "-d", "-t", "6000").redirectErrorStream(true).start()
+                val log = p.inputStream.bufferedReader().readText()
+                p.destroy()
+                val needles = ArrayList<String>().apply { addAll(listOf("Bearer ", "access_token", "refresh_token", "masterPasswordHash", "MasterPasswordHash")); a?.email?.let { add(it) } }
+                val found = needles.filter { log.contains(it) }
+                if (found.isEmpty()) ok("the app's recent log has no email, token or password hash (${log.length / 1000} thousand characters read)") else bad("the log contains: ${found.joinToString { if (it.contains('@')) "your email" else it }}")
+            } catch (e: Throwable) { note("could not read the app's own log: ${e.javaClass.simpleName}") }
+            note("Android security patch on this phone: ${Build.VERSION.SECURITY_PATCH}")
+            post { cb(out) }
         }
     }
 

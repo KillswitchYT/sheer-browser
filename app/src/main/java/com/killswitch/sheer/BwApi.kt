@@ -68,14 +68,13 @@ class BwSecondStep(val provider: Int, val token: String, val remember: Boolean =
 /**
  * The documented Bitwarden client protocol over plain HttpURLConnection. No Android types, so a local test server can stand in for Bitwarden.
  * Bitwarden's servers want three headers on every request (Bitwarden-Client-Name, Bitwarden-Client-Version, Device-Type); missing = 400,
- * unsupported = 403. Self-hosted servers do not check them. [CLIENT_VERSION] is deliberately BELOW 2026.10.1: accounts upgraded to
- * Bitwarden's version 2 encryption need a newer client, and Sheer cannot read that, so the server refuses them instead of letting Sheer
- * write a vault it cannot understand.
+ * unsupported = 403. Self-hosted servers do not check them. [CLIENT_VERSION] must be at least 2026.10.1: accounts on Bitwarden's version 2
+ * encryption (every new account) are refused for older clients, and Sheer reads and writes version 2 since the COSE support was added.
  */
 class BwClient(val server: BwServer, val deviceId: String, private val deviceName: String = "Sheer browser", private val agent: String = "Sheer") {
     companion object {
         const val CLIENT_NAME = "cli"
-        const val CLIENT_VERSION = "2026.9.0"
+        const val CLIENT_VERSION = "2026.11.0"
         const val DEVICE_TYPE = 8
         const val MAX_REPLY = 100 * 1024 * 1024
     }
@@ -137,13 +136,19 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
         else BwError((msg ?: "The server said no") + " (HTTP ${r.status})", if (r.status == 403 || r.status == 429) BwError.Kind.Blocked else BwError.Kind.Other)
     }
 
-    fun prelogin(email: String): BwKdf {
-        val r = call("POST", server.identity + "/accounts/prelogin", json = JSONObject().put("email", email.trim()))
-        if (r.status != 200) throw refused(r)
-        val j = r.json ?: throw refused(r)
-        val type = j.int("kdf") ?: 0
-        val iter = j.int("kdfIterations") ?: if (type == 0) 600000 else 3
-        return BwKdf(type, iter, j.int("kdfMemory") ?: 0, j.int("kdfParallelism") ?: 0)
+    /** [salt] is what Bitwarden mixes into the master key. For most accounts it is the email, but the server may say otherwise. */
+    class Prelogin(val kdf: BwKdf, val salt: String?)
+
+    fun prelogin(email: String): Prelogin {
+        val reply = call("POST", server.identity + "/accounts/prelogin", json = JSONObject().put("email", email.trim())) // the older path, kept by Bitwarden and understood by Vaultwarden
+        if (reply.status != 200) throw refused(reply)
+        val j = reply.json ?: throw refused(reply)
+        val ks = j.obj("kdfSettings")
+        val type = j.int("kdf") ?: ks?.int("kdfType") ?: ks?.int("kdf") ?: 0
+        val iter = j.int("kdfIterations") ?: ks?.int("iterations") ?: ks?.int("kdfIterations") ?: if (type == 0) 600000 else 3
+        val mem = j.int("kdfMemory") ?: ks?.int("memory") ?: ks?.int("kdfMemory") ?: 0
+        val par = j.int("kdfParallelism") ?: ks?.int("parallelism") ?: ks?.int("kdfParallelism") ?: 0
+        return Prelogin(BwKdf(type, iter, mem, par), j.str("salt"))
     }
 
     private fun tokens(j: JSONObject): BwTokens {
@@ -165,7 +170,7 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
         val j = r.json
         if (r.status == 200) {
             j ?: throw refused(r)
-            val key = j.str("Key") ?: throw BwError("The server's login answer had no key. Is this account's key setup supported?", BwError.Kind.Unsupported)
+            val key = j.str("Key") ?: j.obj("UserDecryptionOptions")?.obj("MasterPasswordUnlock")?.str("MasterKeyEncryptedUserKey") ?: throw BwError("The server's login answer had no key. Is this account's key setup supported?", BwError.Kind.Unsupported)
             return BwLoginResult.Ok(tokens(j), key)
         }
         if (j == null) throw refused(r)
@@ -189,7 +194,7 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
         if (provs != null && step != null) return BwLoginResult.Wrong(model.ifEmpty { "That code was not accepted" })
         if (desc == "invalid_username_or_password" || all.contains("username or password is incorrect")) return BwLoginResult.Wrong(model.ifEmpty { "Email or master password is wrong" })
         if (all.contains("invalid_client_version") || all.contains("please update your app")) {
-            throw BwError("Bitwarden says this account needs a newer app. Accounts on Bitwarden's version 2 encryption cannot be opened by Sheer yet.", BwError.Kind.Unsupported)
+            throw BwError("Bitwarden says Sheer is too old for this account (${CLIENT_VERSION}). Sheer needs an update, or Bitwarden changed its minimum version again.", BwError.Kind.Unsupported)
         }
         if (all.contains("captcha")) throw BwError("Bitwarden wants a captcha for this login, which Sheer cannot show. Try again later or log in once with another app on this phone first.", BwError.Kind.Blocked)
         throw refused(r)

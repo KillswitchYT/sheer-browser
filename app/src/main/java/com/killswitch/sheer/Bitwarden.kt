@@ -47,7 +47,7 @@ object Bitwarden {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "bw-io").also { it.isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
-    private class Account(val server: BwServer, val email: String, val kdf: BwKdf, val device: String, var refresh: String?, val key: String)
+    private class Account(val server: BwServer, val email: String, val salt: String, val kdf: BwKdf, val device: String, var refresh: String?, val key: String)
 
     @Volatile private var app: Context? = null
     @Volatile private var acct: Account? = null
@@ -122,7 +122,7 @@ object Bitwarden {
 
     private fun saveAccount(c: Context) {
         val a = acct ?: return
-        val j = JSONObject().put("server", a.server.pack()).put("email", a.email)
+        val j = JSONObject().put("server", a.server.pack()).put("email", a.email).put("salt", a.salt)
             .put("kdf", JSONArray().put(a.kdf.type).put(a.kdf.iterations).put(a.kdf.memoryMib).put(a.kdf.parallelism))
             .put("dev", a.device).put("refresh", a.refresh ?: JSONObject.NULL).put("key", a.key)
         write(File(dir(c), "account.bin"), wrap(j.toString().toByteArray()))
@@ -134,7 +134,7 @@ object Bitwarden {
         try {
             val j = JSONObject(String(unwrap(f.readBytes())))
             val k = j.getJSONArray("kdf")
-            acct = Account(BwServer.parse(j.getString("server")), j.getString("email"), BwKdf(k.getInt(0), k.getInt(1), k.getInt(2), k.getInt(3)), j.getString("dev"), j.optString("refresh").takeIf { it.isNotEmpty() && it != "null" }, j.getString("key"))
+            acct = Account(BwServer.parse(j.getString("server")), j.getString("email"), j.optString("salt").ifEmpty { j.getString("email") }, BwKdf(k.getInt(0), k.getInt(1), k.getInt(2), k.getInt(3)), j.getString("dev"), j.optString("refresh").takeIf { it.isNotEmpty() && it != "null" }, j.getString("key"))
             syncedAt = File(dir(c), "vault.bin").lastModified()
         } catch (t: Throwable) {
             // The Keystore key is gone or the file is damaged (a restored backup, say). Nothing can be opened, so start clean.
@@ -221,7 +221,7 @@ object Bitwarden {
         val a = acct ?: return cb("There is no Bitwarden account yet")
         status = "Unlocking, a few seconds..."
         bg("unlock", onFail = { status = null; cb(it) }) {
-            val mk = BwCrypto.masterKey(password, a.email, a.kdf)
+            val mk = BwCrypto.masterKey(password, a.salt, a.kdf)
             val keys = try { BwCrypto.openUserKey(a.key, mk) } finally { mk.fill(0) }
             user = keys
             var stale = true
@@ -462,6 +462,7 @@ object Bitwarden {
                 val k = a.kdf
                 if (k.type == 1) ok("key settings: Argon2id, ${k.iterations} rounds, ${k.memoryMib} MiB, ${k.parallelism} lanes")
                 else if (k.iterations >= 600_000) ok("key settings: PBKDF2, ${k.iterations} rounds") else note("your key setting is PBKDF2 with only ${k.iterations} rounds. Bitwarden now recommends 600000 or Argon2id: raise it in the web vault under Account settings, Security, Keys")
+                user?.let { if (it.isV2) ok("this account uses Bitwarden's newer (version 2) encryption") else note("this account uses the older (version 1) encryption") }
                 for (name in listOf("account.bin", "vault.bin")) {
                     val f = File(dir(ctx), name)
                     if (!f.exists()) { note("$name does not exist yet"); continue }
@@ -525,6 +526,7 @@ object Bitwarden {
         private var mk: ByteArray? = null
         private var hash: String? = null
         private var kdf: BwKdf? = null
+        private var salt: String = email
         private val dev = Bitwarden.deviceId(ctx)
         private val client = BwClient(server, dev)
         private var step: BwSecondStep? = null
@@ -536,10 +538,12 @@ object Bitwarden {
             Bitwarden.showStatus("Contacting ${server.label}...")
             Bitwarden.bg("login", onFail = { fail(it) }) {
                 val p = pw ?: return@bg
-                val k = client.prelogin(email)
+                val pre = client.prelogin(email)
+                val k = pre.kdf
                 kdf = k
+                salt = pre.salt?.takeIf { it.isNotBlank() } ?: email
                 Bitwarden.showStatus("Working out your key, a few seconds...")
-                val m = BwCrypto.masterKey(p, email, k)
+                val m = BwCrypto.masterKey(p, salt, k)
                 mk = m
                 hash = BwCrypto.loginHash(m, p)
                 pw = null
@@ -580,7 +584,7 @@ object Bitwarden {
         private fun finish(r: BwLoginResult.Ok) {
             val m = mk ?: return
             val keys = BwCrypto.openUserKey(r.key, m)
-            val a = Account(server, email.trim().lowercase(), kdf ?: return, dev, r.tokens.refresh, r.key)
+            val a = Account(server, email.trim().lowercase(), salt, kdf ?: return, dev, r.tokens.refresh, r.key)
             wipe()
             Bitwarden.acct = a
             Bitwarden.user = keys

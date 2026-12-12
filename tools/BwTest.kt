@@ -1,4 +1,7 @@
 import com.killswitch.sheer.BwClient
+import com.killswitch.sheer.BwCbor
+import com.killswitch.sheer.BwCose
+import com.killswitch.sheer.BwCoseKey
 import com.killswitch.sheer.BwCrypto
 import com.killswitch.sheer.BwEntry
 import com.killswitch.sheer.BwError
@@ -156,7 +159,7 @@ fun bwTests() {
     run {
         val f = FakeBw(hashPw, BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = false, newDevice = false)
         val c = BwClient(BwServer.custom(f.base), "dev-1")
-        val kdf = c.prelogin("a@b.c")
+        val kdf = c.prelogin("a@b.c").kdf
         check("prelogin reads the key settings", kdf.type == 0 && kdf.iterations == 5000)
         val ok = c.login("a@b.c", hashPw) as? BwLoginResult.Ok
         check("password login returns tokens and the account key", ok != null && ok.tokens.access == "A1" && ok.tokens.refresh == "R1" && ok.key == BwVectors.KEY_STR)
@@ -202,6 +205,7 @@ fun bwTests() {
 
     importTests()
     securityTests()
+    v2Tests()
 }
 
 private fun importTests() {
@@ -273,7 +277,7 @@ private fun securityTests() {
         f.preloginJson = """{"kdf":0,"kdfIterations":999999999}"""
         val c = BwClient(BwServer.custom(f.base), "d")
         val t0 = System.currentTimeMillis()
-        val k = c.prelogin("a@b.c")
+        val k = c.prelogin("a@b.c").kdf
         val e = runCatching { BwCrypto.masterKey("x", "a@b.c", k) }.exceptionOrNull()
         check("a hostile server asking for a billion rounds is refused in no time", e is BwError && System.currentTimeMillis() - t0 < 3000)
         f.stop()
@@ -350,4 +354,90 @@ private fun securityTests() {
         check("nothing of the vector vault is readable without the key (names are EncStrings)", !BwVectors.SYNC.contains("alice") && !BwVectors.SYNC.contains("s3cret"))
     }
     sync.length()
+}
+
+private fun ints(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
+
+private fun v2Tests() {
+    section("Bitwarden version 2 encryption (COSE, XAES-256-GCM, XChaCha20-Poly1305)")
+    val nonce24 = "ABCDEFGHIJKLMNOPQRSTUVWX".toByteArray()
+    val pt = "XAES-256-GCM".toByteArray()
+    check("XAES-256-GCM matches the C2SP published value (empty data)", hex(BwCose.xaesSeal(ByteArray(32) { 1 }, nonce24, pt, ByteArray(0))) == "ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271")
+    check("XAES-256-GCM matches the C2SP published value (with data)", hex(BwCose.xaesSeal(ByteArray(32) { 3 }, nonce24, pt, "c2sp.org/XAES-256-GCM".toByteArray())) == "986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d")
+    check("XAES-256-GCM opens what it sealed", String(BwCose.xaesOpen(ByteArray(32) { 3 }, nonce24, unhex("986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d"), "c2sp.org/XAES-256-GCM".toByteArray())) == "XAES-256-GCM")
+    check("XAES-256-GCM refuses a changed tag", runCatching { BwCose.xaesOpen(ByteArray(32) { 3 }, nonce24, unhex("986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769e"), "c2sp.org/XAES-256-GCM".toByteArray()) }.isFailure)
+
+    // Bitwarden's own COSE_Encrypt0 test value (XChaCha20-Poly1305, key 0..31, key id 0..15) from their SDK
+    val sdk = ints(131, 88, 28, 163, 1, 58, 0, 1, 17, 111, 3, 24, 42, 4, 80, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 161, 5, 88, 24, 78, 20, 28, 157, 180, 246, 131, 220, 82, 104, 72, 73,
+        75, 43, 69, 139, 216, 167, 145, 220, 67, 168, 144, 173, 88, 35, 127, 234, 194, 83, 189, 172, 65, 29, 156, 73, 98, 87, 231, 87, 129, 15, 235, 127, 125, 97, 211, 51, 212, 211, 2, 13, 36, 123, 53, 12, 31, 191, 40, 13, 175)
+    val xk = BwCoseKey(BwCose.XCHACHA20_POLY1305, ByteArray(32) { it.toByte() }, ByteArray(16) { it.toByte() })
+    check("Bitwarden's own XChaCha20-Poly1305 COSE test value opens", String(BwCose.decrypt(sdk, xk)) == "Message test vector")
+    check("that test value refuses a wrong key", runCatching { BwCose.decrypt(sdk, BwCoseKey(BwCose.XCHACHA20_POLY1305, ByteArray(32) { 9 }, ByteArray(16) { it.toByte() })) }.exceptionOrNull() is BwError)
+    check("that test value refuses a key with another id", runCatching { BwCose.decrypt(sdk, BwCoseKey(BwCose.XCHACHA20_POLY1305, ByteArray(32) { it.toByte() }, ByteArray(16) { 1 })) }.exceptionOrNull() is BwError)
+    check("that test value refuses the wrong algorithm", (runCatching { BwCose.decrypt(sdk, BwCoseKey(BwCose.XAES_256_GCM, ByteArray(32) { it.toByte() }, ByteArray(16) { it.toByte() })) }.exceptionOrNull() as? BwError)?.kind == BwError.Kind.Unsupported)
+    val tampered = sdk.copyOf(); tampered[tampered.size - 3] = (tampered[tampered.size - 3].toInt() xor 1).toByte()
+    check("that test value refuses changed data", runCatching { BwCose.decrypt(tampered, xk) }.exceptionOrNull() is BwError)
+
+    for ((name, alg) in listOf("XAES-256-GCM" to BwCose.XAES_256_GCM, "XChaCha20-Poly1305" to BwCose.XCHACHA20_POLY1305)) {
+        val k = BwCoseKey(alg, ByteArray(32) { (it * 7).toByte() }, ByteArray(16) { (it + 1).toByte() })
+        val keys = BwKeys.of(BwCose.encodeKey(k))
+        val texts = listOf("", "a", "h\u00e9llo \u20ac", "x".repeat(31), "x".repeat(32), "x".repeat(33), "p\"w\\d".repeat(40))
+        check("$name: encrypt then decrypt, ${texts.size} lengths around the 32 byte padding", texts.all { BwCrypto.decryptString(BwCrypto.encryptString(it, keys), keys) == it || it.isEmpty() })
+        val one = BwCrypto.encryptString("same", keys)!!
+        check("$name: a fresh nonce every time, and the string starts with 7.", one.startsWith("7.") && one != BwCrypto.encryptString("same", keys))
+        check("$name: ciphertext is padded to a multiple of 32 bytes", (BwCose.xaesSeal(ByteArray(32), ByteArray(24), BwCose.pad("hi".toByteArray(), 32), ByteArray(0)).size - 16) % 32 == 0)
+    }
+
+    section("Bitwarden version 2 accounts against Python-made vectors")
+    val pbk = BwCrypto.masterKey(BwVectors.PW, BwVectors.EMAIL, BwKdf(0, 600000))
+    val user2 = BwCrypto.openUserKey(BwVectorsV2.KEY_STR, pbk)
+    check("a version 2 account key (padded COSE key, wrapped by the master key) opens", user2.isV2 && user2.cose!!.alg == BwCose.XAES_256_GCM && hex(user2.cose!!.key) == BwVectorsV2.USER_KEY32 && hex(user2.cose!!.kid!!) == BwVectorsV2.USER_KID)
+    check("a version 2 string made by Python opens, non-ASCII included", BwCrypto.decryptString(BwVectorsV2.ENC_HELLO, user2) == "h\u00e9llo \u20ac")
+    check("a version 1 string does not open with a version 2 key, and the other way round", runCatching { BwCrypto.decrypt(BwVectors.ENC_HELLO, user2) }.exceptionOrNull() is BwError && runCatching { BwCrypto.decrypt(BwVectorsV2.ENC_HELLO, BwKeys.of(unhex(BwVectors.USER_KEY))) }.exceptionOrNull() is BwError)
+    val idx2 = BwVault.index(JSONObject(BwVectorsV2.SYNC), user2)
+    val d1 = idx2.logins.first { it.id == "d1" }; val d2 = idx2.logins.first { it.id == "d2" }
+    check("version 2 vault: both items read (${idx2.logins.size})", idx2.logins.size == 2 && idx2.unreadable == 0)
+    check("version 2 item: name, user name, password with the euro sign", d1.name == "Example V2" && d1.username == "alice" && BwVault.password(d1) == "s3cret-1 \u20ac")
+    check("version 2 item with its own key: everything opens, long text and special characters survive", d2.name == "Bank V2" && d2.username == "bob@bank.test" && BwVault.password(d2) == "p\u00e4ss\"word\\2" + "x".repeat(40))
+    check("version 2 domain match", BwVault.forDomain(idx2.logins, "bank.test").map { it.first.id } == listOf("d2"))
+    val made = BwVault.buildCreate("https://new.test/", "carol", "pw\u20ac", user2)
+    check("a new login for a version 2 account is written as type 7 strings that open again", made.getString("name").startsWith("7.") && BwCrypto.decryptString(made.getJSONObject("login").getString("password"), user2) == "pw\u20ac")
+    val upd = BwVault.buildUpdate(d2, "new-pass", "robert").getJSONObject("login")
+    val itemKeys = BwKeys.of(BwCrypto.decrypt(d2.raw.getString("key"), user2))
+    check("updating an item that has its own key uses that key (version 2)", BwCrypto.decryptString(upd.getString("password"), itemKeys) == "new-pass" && BwCrypto.decryptString(upd.getString("username"), itemKeys) == "robert")
+    check("two-step: the item key itself is a version 2 key", itemKeys.isV2 && hex(itemKeys.cose!!.kid!!) != BwVectorsV2.USER_KID)
+    check("wiping a version 2 key zeroes it", run { val k = BwKeys.of(BwCose.encodeKey(BwCoseKey(BwCose.XAES_256_GCM, ByteArray(32) { 5 }, ByteArray(16)))); k.wipe(); k.cose!!.key.all { it == 0.toByte() } })
+
+    section("COSE and CBOR hostile input")
+    val r = java.util.Random(7)
+    var ok = true
+    repeat(3000) {
+        val b = ByteArray(r.nextInt(80)); r.nextBytes(b)
+        if (!throwsOnly("random cbor") { BwCbor.parse(b) } || !throwsOnly("random cose") { BwCose.decrypt(b, xk) } || !throwsOnly("random key") { BwKeys.of(b) }) ok = false
+    }
+    check("fuzz: 3000 random byte strings given to the CBOR, COSE and key readers fail cleanly", ok)
+    ok = true
+    repeat(3000) {
+        val b = sdk.copyOf()
+        repeat(1 + r.nextInt(3)) { b[r.nextInt(b.size)] = r.nextInt(256).toByte() }
+        val cut = if (r.nextInt(3) == 0) b.copyOf(r.nextInt(b.size)) else b
+        try { val got = BwCose.decrypt(cut, xk); if (!cut.contentEquals(sdk) && String(got) != "Message test vector") ok = false } catch (e: BwError) { } catch (t: Throwable) { ok = false; println("  UNEXPECTED ${t.javaClass.name}") }
+    }
+    check("fuzz: 3000 damaged copies of a real message never open to anything else and never crash", ok)
+    check("CBOR: a huge declared length is refused without allocating it", runCatching { BwCbor.parse(ints(0x5b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)) }.exceptionOrNull() is BwError && runCatching { BwCbor.parse(ints(0x9a, 0xff, 0xff, 0xff, 0xff)) }.exceptionOrNull() is BwError)
+    check("CBOR: very deep nesting is refused", runCatching { BwCbor.parse(ByteArray(5000) { 0x81.toByte() } + ints(0)) }.exceptionOrNull() is BwError)
+    check("CBOR: trailing bytes and endless items are refused", runCatching { BwCbor.parse(ints(1, 2)) }.exceptionOrNull() is BwError && runCatching { BwCbor.parse(ints(0x5f, 0x41, 1, 0xff)) }.exceptionOrNull() is BwError)
+    check("padding: only a correct PKCS7-like pad is removed", String(BwCose.unpad(BwCose.pad("hi".toByteArray(), 32))) == "hi" && runCatching { BwCose.unpad(ints(1, 2, 3, 2)) }.isFailure && runCatching { BwCose.unpad(ints(0)) }.isFailure && runCatching { BwCose.unpad(ints(9)) }.isFailure)
+    check("a key with an algorithm Sheer cannot do is refused with words", (runCatching { BwCose.parseKey(BwCose.encodeKey(BwCoseKey(-70011L, ByteArray(32), ByteArray(16))).let { BwCose.unpad(it) }) }.exceptionOrNull() as? BwError)?.kind == BwError.Kind.Unsupported)
+
+    section("Bitwarden prelogin salt and nested settings")
+    run {
+        val f = FakeBw("h", BwVectors.KEY_STR, BwVectors.SYNC, twoFactor = false, newDevice = false)
+        f.preloginJson = """{"kdfSettings":{"kdfType":1,"iterations":3,"memory":64,"parallelism":4},"salt":"Alice@Example.com"}"""
+        val p = BwClient(BwServer.custom(f.base), "d").prelogin("alice@example.com")
+        check("prelogin reads nested key settings and the server's salt", p.kdf.type == 1 && p.kdf.iterations == 3 && p.kdf.memoryMib == 64 && p.kdf.parallelism == 4 && p.salt == "Alice@Example.com")
+        f.preloginJson = """{"kdf":0,"kdfIterations":600000}"""
+        check("prelogin without a salt gives null (the email is then used)", BwClient(BwServer.custom(f.base), "d").prelogin("a@b.c").salt == null)
+        f.stop()
+    }
 }

@@ -20,16 +20,22 @@ class BwError(message: String, val kind: Kind = Kind.Other) : Exception(message)
 /** How the master key is stretched. type 0 = PBKDF2-SHA256, 1 = Argon2id (memory in MiB). */
 class BwKdf(val type: Int, val iterations: Int, val memoryMib: Int = 0, val parallelism: Int = 0)
 
-/** The two halves of a 64 byte Bitwarden key: AES-256 key and HMAC-SHA256 key. */
-class BwKeys(val enc: ByteArray, val mac: ByteArray) {
-    init { require(enc.size == 32 && mac.size == 32) { "key halves must be 32 bytes" } }
+/**
+ * A Bitwarden key. Older accounts: 64 bytes, an AES-256 key and an HMAC-SHA256 key ([enc], [mac]). Version 2 accounts: one COSE key ([cose], XAES-256-GCM or
+ * XChaCha20-Poly1305). A key never changes kind, so every value it opens is of the matching kind.
+ */
+class BwKeys private constructor(val enc: ByteArray, val mac: ByteArray, val cose: BwCoseKey?) {
+    constructor(enc: ByteArray, mac: ByteArray) : this(enc, mac, null) { require(enc.size == 32 && mac.size == 32) { "key halves must be 32 bytes" } }
+    val isV2 get() = cose != null
     fun bytes(): ByteArray = enc + mac
     /** Overwrites the key in memory. Called when the vault locks. */
-    fun wipe() { enc.fill(0); mac.fill(0) }
+    fun wipe() { enc.fill(0); mac.fill(0); cose?.wipe() }
     companion object {
+        /** 64 bytes = an older key; longer = a padded COSE key (version 2). */
         fun of(b: ByteArray): BwKeys {
-            if (b.size != 64) throw BwError("This key has an unexpected size (${b.size} bytes)", BwError.Kind.Unsupported)
-            return BwKeys(b.copyOfRange(0, 32), b.copyOfRange(32, 64))
+            if (b.size == 64) return BwKeys(b.copyOfRange(0, 32), b.copyOfRange(32, 64))
+            if (b.size > 64) { val k = BwCose.parseKey(BwCose.unpad(b)); return BwKeys(k.key.copyOf(), ByteArray(0), k) }
+            throw BwError("This key has an unexpected size (${b.size} bytes)", BwError.Kind.Unsupported)
         }
     }
 }
@@ -135,11 +141,12 @@ object BwCrypto {
         val dot = encString.indexOf('.')
         val type = if (dot > 0) encString.substring(0, dot).toIntOrNull() else null
         if (type == null) throw BwError("A value from the server is not an encrypted string", BwError.Kind.Unsupported)
-        if (type != 2) {
-            val why = if (type == 7) "This account uses Bitwarden's newer encryption (version 2), which Sheer cannot read yet"
-            else "This account has data with an encryption type (type $type) that Sheer cannot read"
-            throw BwError(why, BwError.Kind.Unsupported)
+        if (type == 7) {
+            if (keys.cose == null) throw BwError("A value uses Bitwarden's newer encryption but this account's key is the older kind", BwError.Kind.Unsupported)
+            return BwCose.decrypt(unb64(encString.substring(dot + 1)), keys.cose)
         }
+        if (type != 2) throw BwError("This account has data with an encryption type (type $type) that Sheer cannot read", BwError.Kind.Unsupported)
+        if (keys.cose != null) throw BwError("A value uses the older encryption but this account's key is the newer kind", BwError.Kind.Unsupported)
         val parts = encString.substring(dot + 1).split('|')
         if (parts.size != 3) throw BwError("An encrypted value is damaged", BwError.Kind.Unsupported)
         val iv = unb64(parts[0]); val ct = unb64(parts[1]); val mac = unb64(parts[2])
@@ -159,6 +166,7 @@ object BwCrypto {
         try { decryptString(encString, keys) } catch (e: BwError) { null } catch (e: java.security.GeneralSecurityException) { null }
 
     fun encrypt(plain: ByteArray, keys: BwKeys, iv: ByteArray = ByteArray(16).also { rnd.nextBytes(it) }): String {
+        keys.cose?.let { return "7." + BwCose.b64(BwCose.encryptText(plain, it)) }
         val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
         c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.enc, "AES"), IvParameterSpec(iv))
         val ct = c.doFinal(plain)

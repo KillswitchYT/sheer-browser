@@ -66,3 +66,51 @@ print(kt("KEY_STR", key_str), end=""); print(kt("USER_KEY", user.hex()), end="")
 print(kt("ENC_HELLO", enc("h\u00e9llo \u20ac".encode(), uk_e, uk_m, iv_for(5))), end=""); print(kt("IV_HELLO", iv_for(5).hex()), end="")
 print('    val SYNC = """' + json.dumps(sync) + '"""')
 print("}")
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# Version 2 (COSE) vectors. An independent XAES-256-GCM written from the C2SP spec, checked against the C2SP published values first.
+import cbor2
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def _ecb(k, b): return Cipher(algorithms.AES(k), modes.ECB()).encryptor().update(b)
+def xaes_derive(k, n24):
+    L = _ecb(k, bytes(16)); v = (int.from_bytes(L, "big") << 1) & ((1 << 128) - 1)
+    if L[0] & 0x80: v ^= 0x87
+    k1 = v.to_bytes(16, "big")
+    x = lambda m: bytes(a ^ b for a, b in zip(m, k1))
+    return _ecb(k, x(bytes([0, 1, 0x58, 0]) + n24[:12])) + _ecb(k, x(bytes([0, 2, 0x58, 0]) + n24[:12])), n24[12:]
+def xaes_seal(k, n24, pt, aad):
+    kx, n12 = xaes_derive(k, n24); return AESGCM(kx).encrypt(n12, pt, aad)
+assert xaes_seal(bytes([1]) * 32, b"ABCDEFGHIJKLMNOPQRSTUVWX", b"XAES-256-GCM", b"").hex() == "ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271"
+assert xaes_seal(bytes([3]) * 32, b"ABCDEFGHIJKLMNOPQRSTUVWX", b"XAES-256-GCM", b"c2sp.org/XAES-256-GCM").hex() == "986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d"
+
+XAES = -70010
+def pad_pk(b, minlen):
+    n = max(minlen - len(b), 1); return b + bytes([n]) * n
+def cose_text(kid, key, text, n):
+    padded = pad_pk(text.encode(), 32 * (1 + len(text.encode()) // 32))
+    prot = cbor2.dumps({1: XAES, 3: "application/x.bitwarden.utf8-padded", 4: kid})
+    ct = xaes_seal(key, hashlib.sha256(b"nonce%d" % n).digest()[:24], padded, cbor2.dumps(["Encrypt0", prot, b""]))
+    return "7." + b64(cbor2.dumps([prot, {5: hashlib.sha256(b"nonce%d" % n).digest()[:24]}, ct]))
+def cose_key_bytes(kid, key): return pad_pk(cbor2.dumps({1: 4, 2: kid, 3: XAES, 4: [3, 4, 5, 6], -1: key}), 65)
+
+u2 = hashlib.sha256(b"v2 user key").digest(); u2kid = hashlib.sha256(b"v2 user kid").digest()[:16]
+i2 = hashlib.sha256(b"v2 item key").digest(); i2kid = hashlib.sha256(b"v2 item kid").digest()[:16]
+m = [200]
+def U2(t): m[0] += 1; return cose_text(u2kid, u2, t, m[0])
+def I2(t): m[0] += 1; return cose_text(i2kid, i2, t, m[0])
+key_v2 = enc(cose_key_bytes(u2kid, u2), enc_k, mac_k, iv_for(7))
+item_key_prot = cbor2.dumps({1: XAES, 3: "application/x.bitwarden.legacy-key", 4: u2kid})
+item_key_nonce = hashlib.sha256(b"nonce-itemkey").digest()[:24]
+item_key_str = "7." + b64(cbor2.dumps([item_key_prot, {5: item_key_nonce}, xaes_seal(u2, item_key_nonce, cose_key_bytes(i2kid, i2), cbor2.dumps(["Encrypt0", item_key_prot, b""]))]))
+ciphers2 = [
+  {"id": "d1", "type": 1, "organizationId": None, "deleteDate": None, "reprompt": 0, "name": U2("Example V2"),
+   "login": {"username": U2("alice"), "password": U2("s3cret-1 \u20ac"), "uris": [{"uri": U2("https://login.example.com/signin"), "match": None}]}},
+  {"id": "d2", "type": 1, "organizationId": None, "deleteDate": None, "reprompt": 0, "key": item_key_str, "name": I2("Bank V2"),
+   "login": {"username": I2("bob@bank.test"), "password": I2("p\u00e4ss\"word\\2" + "x" * 40), "uris": [{"uri": I2("https://www.bank.test/"), "match": None}]}},
+]
+print("object BwVectorsV2 {")
+print(kt("KEY_STR", key_v2), end=""); print(kt("USER_KEY32", u2.hex()), end=""); print(kt("USER_KID", u2kid.hex()), end="")
+print(kt("ENC_HELLO", U2("h\u00e9llo \u20ac")), end="")
+print('    val SYNC = """' + json.dumps({"profile": {}, "ciphers": ciphers2, "folders": []}) + '"""')
+print("}")

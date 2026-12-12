@@ -177,6 +177,8 @@ object Bitwarden {
 
     fun lockMinutes(c: Context) = Settings.int(c, "bwlock", 15)
     fun setLockMinutes(c: Context, m: Int) { Settings.setInt(c, "bwlock", m); bump() }
+    fun genLength(c: Context) = Settings.int(c, "bwgenlen", 20)
+    fun setGenLength(c: Context, n: Int) { Settings.setInt(c, "bwgenlen", n); bump() }
     fun fillOn(c: Context) = Settings.int(c, "bwfill", 1) == 1
     fun saveOn(c: Context) = Settings.int(c, "bwsave", 1) == 1
 
@@ -319,9 +321,11 @@ object Bitwarden {
     fun fillWhenReady(domain: String, cb: (Array<Autocomplete.LoginEntry>) -> Unit) {
         val a = app
         if (a == null || acct == null || !fillOn(a)) return cb(emptyArray())
-        if (user != null) return cb(fillFor(domain))
-        if (SystemClock.elapsedRealtime() < noAskUntil) return cb(emptyArray())
-        ensureUnlocked("Unlock Bitwarden to fill this page") { ok -> cb(if (ok) fillFor(domain) else emptyArray()) }
+        val t0 = SystemClock.elapsedRealtime()
+        fun answer(list: Array<Autocomplete.LoginEntry>) { Log.i(TAG, "fill for $domain: ${list.size} login(s) after ${SystemClock.elapsedRealtime() - t0} ms"); cb(list) }
+        if (user != null) return answer(fillFor(domain))
+        if (SystemClock.elapsedRealtime() < noAskUntil) return answer(emptyArray())
+        ensureUnlocked("Unlock Bitwarden to fill this page") { ok -> answer(if (ok) fillFor(domain) else emptyArray()) }
     }
 
     /** An item for the same site: by the engine's id, then by user name, then a nameless one with the same password (a strong password saved before the form was sent). */
@@ -380,18 +384,29 @@ object Bitwarden {
         }
     }
 
+    /** The saved logins for exactly this site (same host), as (id, user name) pairs, so a new password can go to the right one. */
+    fun loginsOnSite(origin: String): List<Pair<String, String>> {
+        val host = BwVault.hostOf(origin) ?: return emptyList()
+        return idx?.logins?.filter { it.uris.any { u -> BwVault.hostOf(u) == host } }?.map { it.id to it.username } ?: emptyList()
+    }
+
     /**
-     * Keeps a strong password the engine made, BEFORE it is put into a form, so it can never be lost. [cb] gets null when it is saved, else the reason.
-     * The item has the site and no user name yet; when the form is sent and the person says yes to "Save the password?", the user name is added to it.
+     * Keeps a strong password BEFORE it is put into a form, so it can never be lost. [guid] is the saved login the person said it is for (it is
+     * updated), else a login for this site and [username] is updated, else a new one is made. [cb] gets null when it is saved, else the reason.
      */
-    fun saveGenerated(origin: String, password: String, cb: (String?) -> Unit) {
+    fun saveGenerated(origin: String, username: String, password: String, guid: String?, cb: (String?) -> Unit) {
         val ctx = app ?: return cb("Sheer is not ready")
         if (acct == null) return cb("There is no Bitwarden account")
         bg("save generated", onFail = { cb(it) }) {
             val keys = user ?: throw BwError("Bitwarden is locked")
             val a = acct ?: return@bg
-            val body = BwVault.buildCreate(origin, "", password, keys)
-            val reply = withToken(ctx) { client(a).createCipher(it, body) }
+            val mine = findExisting(guid, origin, username, password)
+            val reply: JSONObject = if (mine != null) {
+                val fillName = mine.username.isEmpty() && username.isNotEmpty()
+                withToken(ctx) { client(a).updateCipher(it, mine.id, BwVault.buildUpdate(mine, password, if (fillName) username else null)) }
+            } else {
+                withToken(ctx) { client(a).createCipher(it, BwVault.buildCreate(origin, username, password, keys)) }
+            }
             store(ctx, reply, keys)
             post { cb(null) }
         }

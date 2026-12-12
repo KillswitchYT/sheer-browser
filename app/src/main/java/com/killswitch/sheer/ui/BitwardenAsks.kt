@@ -107,6 +107,33 @@ object BitwardenAsks {
         }
     }
 
+    /**
+     * Before a strong password is saved: which login is it for? Either one that is already saved for this site (its password is replaced) or a new
+     * one, which needs the user name or email typed on the form. [done] gets the saved login's id (or null) and the user name; (null, null) = cancelled.
+     */
+    fun whoFor(site: String, existing: List<Pair<String, String>>, done: (String?, String?) -> Unit) {
+        fun typed() = ask(
+            "Username for $site", "Type the username or email you used on this form. Sheer saves it with the new password, so both fill next time.", "Save", "Cancel", input = "",
+        ) { yes, text, _ -> if (!yes) done(null, null) else done(null, text.trim()) }
+        if (existing.isEmpty()) { typed(); return }
+        val rows = existing.mapIndexed { i, e -> Choice(i.toString(), e.second.ifEmpty { "(no username)" }) } + Choice("new", "A new login")
+        ask("Which login is this for?", "$site already has saved logins. Pick the one that gets the new password.", "Choose", "Cancel", choices = rows) { yes, _, picked ->
+            if (!yes || picked.isEmpty()) done(null, null)
+            else if (picked[0] == "new") typed()
+            else existing.getOrNull(picked[0].toIntOrNull() ?: -1)?.let { done(it.first, it.second) } ?: done(null, null)
+        }
+    }
+
+    private val LENGTHS = listOf(14, 20, 32, 48)
+
+    fun genLength(c: Context) {
+        val now = Bitwarden.genLength(c)
+        val rows = LENGTHS.map { Choice(it.toString(), "$it characters", selected = it == now) }
+        ask("Strong password length", "Used when Sheer makes a new password for you. Longer is safer; a few sites refuse very long ones.", "OK", "Cancel", choices = rows) { yes, _, picked ->
+            if (yes && picked.isNotEmpty()) Bitwarden.setGenLength(c, picked[0].toInt())
+        }
+    }
+
     private val LOCKS = listOf(0 to "When I leave Sheer", 1 to "After 1 minute", 5 to "After 5 minutes", 15 to "After 15 minutes", 60 to "After 1 hour", -1 to "Only when Sheer is closed")
 
     fun lockLabel(minutes: Int) = LOCKS.firstOrNull { it.first == minutes }?.second ?: "After $minutes minutes"

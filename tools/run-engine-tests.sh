@@ -4,6 +4,6 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd); SRC=$ROOT/app/src/main/java/com/killswitch/sheer; T=${TMPDIR:-/tmp}/sheer-engine
 rm -rf "$T"; mkdir -p "$T/out"
 JARS=/usr/share/java/bcprov.jar:/usr/share/java/json-android.jar   # apt: libbcprov-java libandroid-json-org-java
-kotlinc -nowarn -cp "$JARS" -d "$T/out" "$SRC/Palettes.kt" "$SRC/UrlInput.kt" "$SRC/Patch.kt" "$SRC/Hls.kt" "$SRC/MediaName.kt" "$SRC/GoogleTranslate.kt" "$SRC/Segmented.kt" "$SRC/Parts.kt" "$SRC/Chunked.kt" "$SRC/BwCose.kt" "$SRC/BwCrypto.kt" "$SRC/BwApi.kt" "$SRC/BwVault.kt" "$SRC/FirefoxImport.kt" "$ROOT/tools/BwVectors.kt" "$ROOT/tools/BwTest.kt" "$ROOT/tools/EngineTest.kt"
+kotlinc -nowarn -cp "$JARS" -d "$T/out" "$SRC/Palettes.kt" "$SRC/UrlInput.kt" "$SRC/Patch.kt" "$SRC/Hls.kt" "$SRC/MediaName.kt" "$SRC/GoogleTranslate.kt" "$SRC/Segmented.kt" "$SRC/Parts.kt" "$SRC/Chunked.kt" "$SRC/BwCose.kt" "$SRC/PasswordGen.kt" "$SRC/BwCrypto.kt" "$SRC/BwApi.kt" "$SRC/BwVault.kt" "$SRC/FirefoxImport.kt" "$ROOT/tools/BwVectors.kt" "$ROOT/tools/BwTest.kt" "$ROOT/tools/EngineTest.kt"
 KLIB=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
 java -cp "$T/out:$KLIB:$JARS" EngineTestKt

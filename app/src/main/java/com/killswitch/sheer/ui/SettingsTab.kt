@@ -266,6 +266,7 @@ private fun PasswordRows() {
             save = it; Settings.flag(ctx, "bwsave", it)
         }
         LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), false) { BitwardenAsks.lockAfter(ctx) }
+        LinkRow(Ic.Lock, "Strong passwords: " + Bitwarden.genLength(ctx) + " characters", false) { BitwardenAsks.genLength(ctx) }
         LinkRow(Ic.Trash, "Remove the account from this phone", false) { BitwardenAsks.remove(ctx) }
     }
     LinkRow(Ic.Lock, "Run a security check", false) { Bitwarden.securityCheck(ctx) { lines -> Bitwarden.notice("Security check", lines.joinToString("\n\n")) } }

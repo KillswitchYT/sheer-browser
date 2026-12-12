@@ -12,6 +12,7 @@ import com.killswitch.sheer.BwSecondStep
 import com.killswitch.sheer.BwServer
 import com.killswitch.sheer.BwVault
 import com.killswitch.sheer.FirefoxImport
+import com.killswitch.sheer.PasswordGen
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.json.JSONArray
@@ -206,6 +207,28 @@ fun bwTests() {
     importTests()
     securityTests()
     v2Tests()
+    generatorTests()
+}
+
+private fun generatorTests() {
+    section("Strong password generator")
+    val lens = listOf(8, 14, 20, 32, 48, 64)
+    var ok = true
+    for (len in lens) repeat(300) {
+        val p = PasswordGen.make(len)
+        val good = p.length == len && p.count { it in PasswordGen.LOWER } >= 2 && p.count { it in PasswordGen.UPPER } >= 2 && p.count { it in PasswordGen.DIGITS } >= 2 &&
+            p.count { it in PasswordGen.SPECIAL } >= 2 && p[0].isLetter() && p.all { it in PasswordGen.LOWER + PasswordGen.UPPER + PasswordGen.DIGITS + PasswordGen.SPECIAL }
+        if (!good) { ok = false; println("  BAD generated password of length $len") }
+    }
+    check("every generated password has the right length, two of each kind, a letter first, and only allowed characters (1800 tried)", ok)
+    check("out of range lengths are clamped to 8 and 64", PasswordGen.make(1).length == 8 && PasswordGen.make(5000).length == 64)
+    val many = (0 until 5000).map { PasswordGen.make(20) }.toSet()
+    check("5000 passwords are all different (${many.size})", many.size == 5000)
+    val counts = HashMap<Char, Int>()
+    repeat(20000) { PasswordGen.make(20).forEach { c -> counts[c] = (counts[c] ?: 0) + 1 } }
+    val perClass = mapOf("lower" to PasswordGen.LOWER, "upper" to PasswordGen.UPPER, "digit" to PasswordGen.DIGITS, "special" to PasswordGen.SPECIAL)
+    val spread = perClass.map { (_, set) -> val v = set.map { counts[it] ?: 0 }; v.max().toDouble() / v.min().toDouble() }
+    check("characters inside each kind are used about evenly (max/min ratios ${spread.map { "%.2f".format(it) }})", spread.all { it < 1.15 })
 }
 
 private fun importTests() {

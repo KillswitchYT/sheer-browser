@@ -137,6 +137,9 @@ fun bwTests() {
                 upd.getString("notes") == c2.raw.getString("notes") && upd.getString("key") == c2.raw.getString("key") && !upd.has("id") && ul.has("passwordRevisionDate"))
         val named = BwVault.buildUpdate(c1, "p2", "alice2").getJSONObject("login")
         check("update can add or change the user name too", BwCrypto.decryptString(named.getString("username"), user) == "alice2" && BwCrypto.decryptString(named.getString("password"), user) == "p2")
+        val renamed = BwVault.buildUpdate(c1, null, "zed")
+        check("adding only a user name leaves the password and its history untouched", BwCrypto.decryptString(renamed.getJSONObject("login").getString("username"), user) == "zed" &&
+            renamed.getJSONObject("login").getString("password") == c1.raw.getJSONObject("login").getString("password") && !renamed.has("passwordHistory") && !renamed.getJSONObject("login").has("passwordRevisionDate"))
         val hist = upd.getJSONArray("passwordHistory")
         check("update keeps the old password in the password history", hist.length() == 1 && BwCrypto.decryptString(hist.getJSONObject(0).getString("password"), itemKeys) == "p\u00e4ss\"word\\1")
         val copy = JSONObject(BwVectors.SYNC)

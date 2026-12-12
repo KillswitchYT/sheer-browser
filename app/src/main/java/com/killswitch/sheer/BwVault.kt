@@ -112,21 +112,23 @@ object BwVault {
     private val UPDATE_KEYS = listOf("type", "folderId", "name", "notes", "favorite", "fields", "login", "secureNote", "card", "identity", "sshKey", "reprompt", "key")
 
     /**
-     * Request body to change one password. Starts from the item the server sent (so notes, custom fields, extra addresses and
-     * passkeys stay as they are), changes only the password, and records the old one in the item's password history.
+     * Request body to change one password and/or the user name (null = leave as it is). Starts from the item the server sent (so notes, custom fields,
+     * extra addresses and passkeys stay as they are) and, when the password changes, records the old one in the item's password history.
      */
-    fun buildUpdate(e: BwEntry, newPassword: String, newUsername: String? = null): JSONObject {
+    fun buildUpdate(e: BwEntry, newPassword: String?, newUsername: String? = null): JSONObject {
         val src = e.raw
         val body = JSONObject()
         for (k in UPDATE_KEYS) { val real = src.key(k) ?: continue; body.put(k, src.get(real)) }
         val loginKey = body.key("login") ?: throw BwError("This item has no login part")
         val login = JSONObject((body.optJSONObject(loginKey) ?: throw BwError("This item has no login part")).toString())
         val oldEnc = login.str("password")
-        login.put("password", BwCrypto.encryptString(newPassword, e.keys))
+        if (newPassword != null) {
+            login.put("password", BwCrypto.encryptString(newPassword, e.keys))
+            login.put("passwordRevisionDate", now())
+        }
         if (newUsername != null) login.put("username", BwCrypto.encryptString(newUsername, e.keys))
-        login.put("passwordRevisionDate", now())
         body.put(loginKey, login)
-        if (oldEnc != null) {
+        if (newPassword != null && oldEnc != null) {
             val hist = JSONArray()
             hist.put(JSONObject().put("password", oldEnc).put("lastUsedDate", now()))
             src.arr("passwordHistory")?.let { for (i in 0 until it.length()) hist.put(it.get(i)) }

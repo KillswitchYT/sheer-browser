@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.WebExtension
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
@@ -177,6 +178,8 @@ object Bitwarden {
 
     fun lockMinutes(c: Context) = Settings.int(c, "bwlock", 15)
     fun setLockMinutes(c: Context, m: Int) { Settings.setInt(c, "bwlock", m); bump() }
+    /** Off by default: a changed password is saved at once (the old one stays in the item's history). On: ask first. */
+    fun askUpdate(c: Context) = Settings.int(c, "bwaskupd", 0) == 1
     fun genLength(c: Context) = Settings.int(c, "bwgenlen", 20)
     fun setGenLength(c: Context, n: Int) { Settings.setInt(c, "bwgenlen", n); bump() }
     fun fillOn(c: Context) = Settings.int(c, "bwfill", 1) == 1
@@ -192,6 +195,7 @@ object Bitwarden {
     fun lock() {
         val u = user; val i = idx
         user = null; idx = null; sync = null; access = null
+        forms.clear(); pending.clear()
         main.removeCallbacks(lockRun)
         io.execute { u?.wipe(); i?.logins?.forEach { if (it.keys !== u) it.keys.wipe() } }
         bump()
@@ -303,6 +307,62 @@ object Bitwarden {
         post { status = null; version++ }
     }
 
+    private fun toast(msg: String) { post { app?.let { android.widget.Toast.makeText(it, msg, android.widget.Toast.LENGTH_SHORT).show() } } }
+
+    // ---- what the page's form says (from the extension's forms.js) ----
+
+    private class FormInfo(val user: String, val hasUser: Boolean, val at: Long)
+    private class Pending(val id: String, val at: Long)
+
+    /** Per site, main thread only, memory only, wiped on lock. */
+    private val forms = LinkedHashMap<String, FormInfo>()
+    private val pending = LinkedHashMap<String, Pending>()
+
+    /** Listens for the user name the person typed next to a password field. The extension never sends a password. */
+    fun listenForms(ext: WebExtension) {
+        ext.setMessageDelegate(
+            object : WebExtension.MessageDelegate {
+                override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
+                    try {
+                        val m = message as? JSONObject
+                        if (m != null && !m.optBoolean("incognito")) noteForm(m.optString("origin"), m.optString("user"), m.optBoolean("hasUser"))
+                    } catch (t: Throwable) { Log.w(TAG, "bad form message", t) }
+                    return null
+                }
+            },
+            "sheerForms",
+        )
+    }
+
+    fun noteForm(origin: String, typed: String, hasUser: Boolean) {
+        val o = BwVault.originOf(origin) ?: return
+        val u = typed.trim().take(200)
+        val now = SystemClock.elapsedRealtime()
+        val old = forms[o]
+        val keep = if (u.isEmpty() && old != null && old.user.isNotEmpty() && now - old.at < 120_000L) old.user else u
+        forms.remove(o)
+        forms[o] = FormInfo(keep, hasUser, now)
+        while (forms.size > 40) forms.remove(forms.keys.first())
+        if (keep.isNotEmpty()) fillPendingName(o, keep)
+    }
+
+    /** A strong password was saved before the user name was known. When the name shows up, it is added to that login, without asking. */
+    private fun fillPendingName(o: String, name: String) {
+        val p = pending.remove(o) ?: return
+        if (SystemClock.elapsedRealtime() - p.at > 30 * 60_000L) return
+        val ctx = app ?: return
+        if (user == null) return
+        bg("add username") {
+            val keys = user ?: return@bg
+            val a = acct ?: return@bg
+            val e = idx?.logins?.firstOrNull { it.id == p.id } ?: return@bg
+            if (e.username.isNotEmpty()) return@bg
+            val reply = withToken(ctx) { client(a).updateCipher(it, e.id, BwVault.buildUpdate(e, null, name)) }
+            store(ctx, reply, keys)
+            toast("Username added to the new login")
+        }
+    }
+
     // ---- filling and saving ----
 
     /** Logins for a page, as the engine wants them. [domain] is the engine's base domain for the page. */
@@ -370,17 +430,21 @@ object Bitwarden {
             val keys = user ?: throw BwError("Bitwarden is locked, so the password was not saved. Unlock it and try again.")
             val a = acct ?: return@bg
             val mine = findExisting(guid, origin, username, password)
+            val message: String
             val reply: JSONObject = if (mine != null) {
                 val samePassword = BwVault.password(mine) == password
                 val fillName = mine.username.isEmpty() && username.isNotEmpty()
                 if (samePassword && !fillName) return@bg
-                val body = BwVault.buildUpdate(mine, password, if (fillName) username else null)
+                message = if (samePassword) "Username added to the saved login" else "Password updated in Bitwarden"
+                val body = BwVault.buildUpdate(mine, if (samePassword) null else password, if (fillName) username else null)
                 withToken(ctx) { client(a).updateCipher(it, mine.id, body) }
             } else {
+                message = "Saved to Bitwarden"
                 val body = BwVault.buildCreate(origin, username, password, keys)
                 withToken(ctx) { client(a).createCipher(it, body) }
             }
             store(ctx, reply, keys)
+            toast(message)
         }
     }
 
@@ -391,24 +455,37 @@ object Bitwarden {
     }
 
     /**
-     * Keeps a strong password BEFORE it is put into a form, so it can never be lost. [guid] is the saved login the person said it is for (it is
-     * updated), else a login for this site and [username] is updated, else a new one is made. [cb] gets null when it is saved, else the reason.
+     * Keeps a strong password BEFORE it is put into a form, so it can never be lost, and without asking anything. The user name comes from what the
+     * person typed on the form (forms.js). On a page with no user name field (a password reset) the site's only saved login gets the new password.
+     * Otherwise a login for this site and user name is updated, or a new one is made, and if the name is not known yet it is added when it appears.
+     * [cb] gets null when it is saved, else the reason. Main thread.
      */
-    fun saveGenerated(origin: String, username: String, password: String, guid: String?, cb: (String?) -> Unit) {
+    fun saveGenerated(origin: String, password: String, cb: (String?) -> Unit) {
         val ctx = app ?: return cb("Sheer is not ready")
         if (acct == null) return cb("There is no Bitwarden account")
+        val o = BwVault.originOf(origin) ?: return cb("This page has no usable address")
+        val info = forms[o]?.takeIf { SystemClock.elapsedRealtime() - it.at < 30 * 60_000L }
+        val typed = info?.user.orEmpty()
+        val sites = loginsOnSite(o)
+        val guid = if (typed.isEmpty() && info?.hasUser == false && sites.size == 1) sites[0].first else null
         bg("save generated", onFail = { cb(it) }) {
             val keys = user ?: throw BwError("Bitwarden is locked")
             val a = acct ?: return@bg
-            val mine = findExisting(guid, origin, username, password)
+            val mine = findExisting(guid, o, typed, password)
             val reply: JSONObject = if (mine != null) {
-                val fillName = mine.username.isEmpty() && username.isNotEmpty()
-                withToken(ctx) { client(a).updateCipher(it, mine.id, BwVault.buildUpdate(mine, password, if (fillName) username else null)) }
+                val fillName = mine.username.isEmpty() && typed.isNotEmpty()
+                withToken(ctx) { client(a).updateCipher(it, mine.id, BwVault.buildUpdate(mine, password, if (fillName) typed else null)) }
             } else {
-                withToken(ctx) { client(a).createCipher(it, BwVault.buildCreate(origin, username, password, keys)) }
+                withToken(ctx) { client(a).createCipher(it, BwVault.buildCreate(o, typed, password, keys)) }
             }
             store(ctx, reply, keys)
-            post { cb(null) }
+            val nameless = typed.isEmpty() && (mine == null || mine.username.isEmpty())
+            val id = reply.str("id")
+            toast(if (mine != null) "New password saved to the existing login" else "New login saved to Bitwarden")
+            post {
+                if (nameless && id != null) pending[o] = Pending(id, SystemClock.elapsedRealtime())
+                cb(null)
+            }
         }
     }
 

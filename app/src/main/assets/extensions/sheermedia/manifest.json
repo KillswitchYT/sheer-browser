@@ -1,15 +1,41 @@
 {
   "manifest_version": 2,
   "name": "Sheer media finder",
-  "version": "1.0",
-  "description": "Tells Sheer which video, audio and stream files a page loads, so the menu can offer to save them. Nothing leaves the phone.",
+  "version": "1.1",
+  "description": "Tells Sheer which video, audio and stream files a page loads, so the menu can offer to save them, and which user name you typed next to a password field, so a saved password can keep it. Nothing leaves the phone.",
   "browser_specific_settings": {
     "gecko": {
       "id": "media@sheer.killswitch",
       "strict_min_version": "115.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   },
-  "permissions": ["webRequest", "webNavigation", "nativeMessaging", "<all_urls>"],
-  "background": { "scripts": ["background.js"] }
+  "permissions": [
+    "webRequest",
+    "webNavigation",
+    "nativeMessaging",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "forms.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
 }

@@ -68,3 +68,10 @@ if (browser.webNavigation && browser.webNavigation.onBeforeNavigate) {
     for (const k of Array.from(recent.keys())) if (k.startsWith(prefix)) recent.delete(k);
   });
 }
+
+// The user name typed next to a password field, from forms.js. The page's address is checked against the sender so a page cannot speak for another site.
+browser.runtime.onMessage.addListener(function (m, sender) {
+  if (!m || m.type !== 'form' || !sender || !sender.tab || sender.frameId !== 0) return;
+  try { if (new URL(sender.url).origin !== m.origin) return; } catch (e) { return; }
+  browser.runtime.sendNativeMessage('sheerForms', { origin: m.origin, user: String(m.user || '').slice(0, 200), hasUser: !!m.hasUser, incognito: !!sender.tab.incognito }).catch(function () {});
+});

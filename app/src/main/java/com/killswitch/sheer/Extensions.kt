@@ -75,6 +75,7 @@ object Extensions {
                 override fun onValue(value: WebExtension?): GeckoResult<Void>? {
                     if (value != null) {
                         Media.listen(value)
+                        Bitwarden.listenForms(value)
                         controller.setAllowedInPrivateBrowsing(value, true)
                     }
                     return null

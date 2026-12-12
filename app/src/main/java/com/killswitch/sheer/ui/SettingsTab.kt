@@ -245,6 +245,7 @@ private fun PasswordRows() {
     val busy = Bitwarden.status
     var fill by remember { mutableStateOf(Bitwarden.fillOn(ctx)) }
     var save by remember { mutableStateOf(Bitwarden.saveOn(ctx)) }
+    var askUpd by remember { mutableStateOf(Bitwarden.askUpdate(ctx)) }
     if (busy != null) StatusRow(busy, true)
     if (!Bitwarden.hasAccount()) {
         LinkRow(Ic.Lock, "Add a Bitwarden account", busy == null) { BitwardenAsks.addAccount(ctx) }
@@ -264,6 +265,9 @@ private fun PasswordRows() {
         }
         ToggleRow("Offer to save passwords", "After you sign in to a site, Sheer asks whether to save the login or update a changed password. Never in private tabs.", save, false) {
             save = it; Settings.flag(ctx, "bwsave", it)
+        }
+        ToggleRow("Ask before replacing a saved password", "Off: a changed password is saved at once and the old one stays in the item's history in Bitwarden. On: Sheer asks first, so a mistyped password cannot replace a good one.", askUpd, false) {
+            askUpd = it; Settings.flag(ctx, "bwaskupd", it)
         }
         LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), false) { BitwardenAsks.lockAfter(ctx) }
         LinkRow(Ic.Lock, "Strong passwords: " + Bitwarden.genLength(ctx) + " characters", false) { BitwardenAsks.genLength(ctx) }

@@ -3,7 +3,6 @@ package com.killswitch.sheer
 import android.content.Context
 import android.net.Uri
 import com.killswitch.sheer.ui.Ask
-import com.killswitch.sheer.ui.BitwardenAsks
 import com.killswitch.sheer.ui.Choice
 import com.killswitch.sheer.ui.PageAsks
 import org.mozilla.geckoview.AllowOrDeny
@@ -119,6 +118,8 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         val opts = request.options
         if (opts.isEmpty()) return GeckoResult.fromValue(request.dismiss())
         fun generated(o: Autocomplete.LoginSelectOption) = (o.hint and Autocomplete.SelectOption.Hint.GENERATED) != 0
+        // One saved login and nothing else to choose: fill it, no question.
+        if (opts.size == 1 && !generated(opts[0])) return GeckoResult.fromValue(request.confirm(opts[0]))
         val rows = opts.mapIndexed { i, o -> Choice(i.toString(), if (generated(o)) "Make a strong password and save it" else o.value.username.ifEmpty { "(no username)" }) }
         return questionAsync(request, "Fill from Bitwarden", "Choose a login for $site.", "OK", "Cancel", choices = rows) { yes, _, picked, done ->
             val n = picked.firstOrNull()?.toIntOrNull()
@@ -133,21 +134,15 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
                     if (!ok || origin == null) {
                         done(request.dismiss())
                     } else {
-                        // Which login is it for? The engine does not tell us the user name typed on the form, and without it the saved login could never fill the user name.
-                        BitwardenAsks.whoFor(site, Bitwarden.loginsOnSite(origin)) { guid, username ->
-                            if (username == null) {
-                                done(request.dismiss())
+                        // Sheer makes the password itself (the engine gives the same "new" one again for the same site until the page is left), keeps it in the vault
+                        // with the user name typed on the form, and only then lets the engine fill it. No question is asked.
+                        val pw = PasswordGen.make(Bitwarden.genLength(app))
+                        Bitwarden.saveGenerated(origin, pw) { err ->
+                            if (err == null) {
+                                done(request.confirm(Autocomplete.LoginSelectOption(Autocomplete.LoginEntry.Builder().password(pw).build(), opt.hint)))
                             } else {
-                                // Sheer makes the password itself: the engine gives the same "new" password again for the same site until the page is left.
-                                val pw = PasswordGen.make(Bitwarden.genLength(app))
-                                Bitwarden.saveGenerated(origin, username, pw, guid) { err ->
-                                    if (err == null) {
-                                        done(request.confirm(Autocomplete.LoginSelectOption(Autocomplete.LoginEntry.Builder().password(pw).build(), opt.hint)))
-                                    } else {
-                                        Bitwarden.notice("The new password was not saved", "$err\n\nIt was not put into the form, so you will not lose track of it.")
-                                        done(request.dismiss())
-                                    }
-                                }
+                                Bitwarden.notice("The new password was not saved", "$err\n\nIt was not put into the form, so you will not lose track of it.")
+                                done(request.dismiss())
                             }
                         }
                     }
@@ -167,15 +162,18 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
                 out.complete(request.dismiss())
             } else {
                 val update = Bitwarden.wouldUpdate(e)
-                val who = if (e.username.isEmpty()) "this login" else e.username
-                question(
-                    request, if (update) "Update the password?" else "Save the password?",
-                    if (update) "Replace the saved password for $who on $site in Bitwarden?" else "Save $who on $site in Bitwarden?",
-                    if (update) "Update" else "Save", "Not now",
-                ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }.accept(
-                    GeckoResult.Consumer<PromptDelegate.PromptResponse> { out.complete(it) },
-                    GeckoResult.Consumer<Throwable> { out.complete(request.dismiss()) },
-                )
+                if (!update || !Bitwarden.askUpdate(app)) {
+                    // New login, or a user name added, or the person chose not to be asked: saved at once (Bitwarden.saveLogin keeps the old password in the item's history).
+                    out.complete(request.confirm(opt))
+                } else {
+                    val who = if (e.username.isEmpty()) "this login" else e.username
+                    question(
+                        request, "Update the password?", "Replace the saved password for $who on $site in Bitwarden?", "Update", "Not now",
+                    ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }.accept(
+                        GeckoResult.Consumer<PromptDelegate.PromptResponse> { out.complete(it) },
+                        GeckoResult.Consumer<Throwable> { out.complete(request.dismiss()) },
+                    )
+                }
             }
         }
         return out

@@ -29,11 +29,38 @@ class Manifest(val code: Long, val name: String, val apkName: String, val apkSiz
 /**
  * Updates the app without downloading all of it. The phone is told about the newest build, downloads a patch of a few MB, and rebuilds the
  * new APK from the APK it already has. The result must match the published fingerprint, and Android only installs it if it is signed with
- * the same key as the installed app, so a tampered download cannot get in. It goes online only when the person taps, and only to github.com.
+ * the same key as the installed app, so a tampered download cannot get in. It goes online only when the person taps, and only to github.com
+ * (and the file host GitHub points it to). If the repository is private, a read-only token saved on the phone is used, see [GhRelease].
  */
 object Updater {
     private const val BASE = "https://github.com/KillswitchYT/sheer-browser/releases/download/latest/"
+    private const val OWNER = "KillswitchYT"
+    private const val REPO = "sheer-browser"
+    private const val TAG = "latest"
     private val main = Handler(Looper.getMainLooper())
+
+    /** With a token (the repository is private) the files come through GitHub's API; without one, from the public download links. */
+    private class Source(val rel: GhRelease, var assets: Map<String, GhRelease.Asset>)
+    @Volatile private var source: Source? = null
+
+    private fun privateSource(c: Context, refresh: Boolean): Source? {
+        val token = GhToken.get(c) ?: run { source = null; return null }
+        var s = source
+        if (s == null || refresh) { val rel = GhRelease("https://api.github.com", OWNER, REPO, TAG, token); s = Source(rel, rel.assets()); source = s }
+        return s
+    }
+
+    /** Opens a release file from byte [from], by whichever route applies. */
+    private fun openFile(c: Context, name: String, from: Long): HttpURLConnection {
+        var s = privateSource(c, false) ?: return open(BASE + name, from)
+        var a = s.assets[name]
+        if (a == null) { s = privateSource(c, true)!!; a = s.assets[name] ?: throw IOException("$name is not in the release") }
+        return try { s.rel.open(a, from) } catch (e: IOException) {
+            // The release is rebuilt on every push, so the ids may have changed since they were listed: list once more and try again.
+            s = privateSource(c, true)!!
+            s.rel.open(s.assets[name] ?: throw e, from)
+        }
+    }
 
     sealed interface State {
         data object Idle : State
@@ -83,8 +110,12 @@ object Updater {
         set(State.Checking)
         Thread {
             try {
-                val conn = open(BASE + "update.json")
-                if (conn.responseCode != 200) throw IOException("GitHub answered ${conn.responseCode}")
+                source = null // the release is rebuilt on every push: list its files afresh
+                val conn = openFile(app, "update.json", 0)
+                if (conn.responseCode != 200) {
+                    if (conn.responseCode == 404 && !GhToken.has(app)) throw IOException("GitHub answered 404. If the repository is private, add a GitHub token under Updates")
+                    throw IOException("GitHub answered ${conn.responseCode}")
+                }
                 val m = parse(conn.inputStream.bufferedReader().use { it.readText() })
                 val mine = installedCode(app)
                 if (m.code <= mine) set(State.UpToDate(app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?"))
@@ -96,12 +127,12 @@ object Updater {
     }
 
     /** Downloads [name] into [dest], carrying on from where it stopped if the connection drops (mobile data does that). */
-    private fun download(name: String, dest: File, size: Long, label: String) {
+    private fun download(app: Context, name: String, dest: File, size: Long, label: String) {
         var tries = 0
         while (dest.length() < size) {
             try {
                 val have = dest.length()
-                val conn = open(BASE + name, have)
+                val conn = openFile(app, name, have)
                 val code = conn.responseCode
                 if (code != 200 && code != 206) throw IOException("GitHub answered $code")
                 val append = code == 206
@@ -150,7 +181,7 @@ object Updater {
                 val newApk = File(dir, "new.apk")
                 if (patch != null) {
                     val pf = File(dir, patch.name)
-                    download(patch.name, pf, patch.size, "Downloading the update")
+                    download(app, patch.name, pf, patch.size, "Downloading the update")
                     set(State.Working("Checking this app", 0f))
                     val installed = File(app.applicationInfo.sourceDir)
                     if (Patch.sha256(installed) != patch.fromSha) throw IOException("this copy of the app is not the one the patch is for, use the full download")
@@ -159,7 +190,7 @@ object Updater {
                     if (got != m.apkSha) throw IOException("the rebuilt app does not match, use the full download")
                     pf.delete()
                 } else {
-                    download(m.apkName, newApk, m.apkSize, "Downloading the whole app")
+                    download(app, m.apkName, newApk, m.apkSize, "Downloading the whole app")
                     set(State.Working("Checking the download", 0f))
                     if (Patch.sha256(newApk) != m.apkSha) { newApk.delete(); throw IOException("the download is damaged, try again") }
                 }

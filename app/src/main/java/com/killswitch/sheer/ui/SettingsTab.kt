@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.killswitch.sheer.GhToken
 import com.killswitch.sheer.LocalLogins
 import com.killswitch.sheer.Privacy
 import androidx.compose.foundation.background
@@ -247,9 +248,9 @@ private fun ago(t: Long): String {
 private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
     APPEARANCE("Appearance", Ic.Sun, "Theme, and where the bars sit."),
     PASSWORDS("Passwords", Ic.Lock, "Where your logins are kept, and how they are filled."),
-    PRIVACY("Privacy", Ic.Shield, "Applied to every page, right away."),
+    PRIVACY("Browsing preferences", Ic.Shield, "How private or how convenient browsing is. Applied to every page, right away."),
     SEARCH("Search", Ic.Search, "What the address bar uses for anything that is not a web address."),
-    BROWSING("Browsing", Ic.World, "Page gestures, video, and links that belong to other apps."),
+    BROWSING("Pages and links", Ic.World, "Page gestures, video, and links that belong to other apps."),
     DOWNLOADS("Downloads", Ic.Download, "Files a page sends you land in the Downloads folder."),
     IMPORT("Import from Firefox", Ic.File, "Firefox for Android has no export, so these take files made on a PC."),
     CLEAR("Clear browsing data", Ic.Trash, "History is in the History tab. Cookies can be removed here but not listed."),
@@ -417,13 +418,12 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
     var save by remember { mutableStateOf(Bitwarden.saveOn(ctx)) }
     var askUpd by remember { mutableStateOf(Bitwarden.askUpdate(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Group(0, seen, "pw", "Password manager") {
-            PrivacyPick(
-                "Where logins live",
-                "Bitwarden: your own vault, locked with your master password. Sheer fills and saves through it.",
-                "On this phone, like Firefox: no master password and no account. Quick, but not as protected.",
-                Privacy.bitwarden, first = true,
-            ) { Privacy.pickPasswords(ctx, it) }
+        Group(0, seen, "pw", null) {
+            StatusRow(
+                if (Privacy.bitwarden) "Logins are kept in your Bitwarden vault. Where they live is chosen under Browsing preferences."
+                else "Logins are kept on this phone. Where they live is chosen under Browsing preferences.",
+                true,
+            )
         }
         AnimatedVisibility(Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { BitwardenGroups(seen) }
         AnimatedVisibility(!Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { LocalGroups(seen) }
@@ -646,6 +646,41 @@ private fun PerformancePage(browser: Browser, seen: MutableSet<Any>, listState: 
     }
 }
 
+/** Asks for the GitHub token the updater uses for a private repository. The token is kept locked on this phone. */
+private fun askToken(ctx: android.content.Context, done: () -> Unit) {
+    PageAsks.show(
+        Ask(
+            "GitHub token",
+            "Paste a read-only token for the sheer-browser repository. It stays on this phone, locked with its secure hardware, and goes only to GitHub when you check for updates.",
+            "Save", "Cancel", input = "", secret = true,
+        ) { yes, text, _ ->
+            if (yes) {
+                val err = GhToken.set(ctx, text)
+                if (err != null) PageAsks.show(Ask("Not saved", err) { _, _, _ -> }) else { done(); Updater.check(ctx) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun UpdatesPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var has by remember { mutableStateOf(GhToken.has(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "updates", null) { UpdateRows() }
+        Group(1, seen, "updates", "Private repository") {
+            if (has) {
+                ValueRow("GitHub token", "Saved on this phone", true)
+                LinkRow(Ic.Lock, "Replace the token", false) { askToken(ctx) { has = GhToken.has(ctx) } }
+                LinkRow(Ic.Trash, "Remove the token", false) { GhToken.clear(ctx); has = false }
+            } else {
+                LinkRow(Ic.Lock, "Add a GitHub token", true) { askToken(ctx) { has = GhToken.has(ctx) } }
+            }
+            StatusRow("Only needed if the repository is private. Make a fine-grained token for the sheer-browser repository only, with Contents set to read only and nothing else. A token that can write would let anyone who gets into this phone change the app.", false)
+        }
+    }
+}
+
 @Composable
 private fun AboutPage(seen: MutableSet<Any>, onNotice: (String, String) -> Unit) {
     val ctx = LocalContext.current
@@ -748,7 +783,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.IMPORT -> Group(0, seen, "import", null) { ImportRows(browser) }
                         SetPage.CLEAR -> ClearPage(browser, seen)
                         SetPage.PERFORMANCE -> PerformancePage(browser, seen, listState, onNotice, onOpenBrowse)
-                        SetPage.UPDATES -> Group(0, seen, "updates", null) { UpdateRows() }
+                        SetPage.UPDATES -> UpdatesPage(seen)
                         SetPage.ABOUT -> AboutPage(seen, onNotice)
                     }
                 }

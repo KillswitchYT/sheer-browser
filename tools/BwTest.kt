@@ -12,6 +12,7 @@ import com.killswitch.sheer.BwSecondStep
 import com.killswitch.sheer.BwServer
 import com.killswitch.sheer.BwVault
 import com.killswitch.sheer.FirefoxImport
+import com.killswitch.sheer.GhRelease
 import com.killswitch.sheer.PasswordGen
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -211,6 +212,87 @@ fun bwTests() {
     securityTests()
     v2Tests()
     generatorTests()
+    ghTests()
+}
+
+/** A stand-in for GitHub's API and its file host (the same machine under another name, so "another host" can be told apart). */
+private class FakeGh(val token: String, val body: ByteArray, val wrongStatus: Int = 404, val evilLocation: Boolean = false) {
+    val srv: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val apiAuth = ArrayList<String?>(); val signedAuth = ArrayList<String?>(); val signedRange = ArrayList<String?>(); val accepts = ArrayList<String?>()
+    val base get() = "http://127.0.0.1:${srv.address.port}"
+    init {
+        srv.createContext("/") { x ->
+            try {
+                val path = x.requestURI.path
+                val auth = x.requestHeaders.getFirst("Authorization")
+                fun send(code: Int, b: ByteArray, type: String = "application/json", extra: Map<String, String> = emptyMap()) {
+                    extra.forEach { (k, v) -> x.responseHeaders.add(k, v) }
+                    x.responseHeaders.add("Content-Type", type); x.sendResponseHeaders(code, if (b.isEmpty()) -1 else b.size.toLong()); if (b.isNotEmpty()) x.responseBody.use { it.write(b) } else x.close()
+                }
+                when {
+                    path == "/repos/o/r/releases/tags/latest" -> {
+                        apiAuth.add(auth)
+                        if (auth != "Bearer $token") send(wrongStatus, "{}".toByteArray())
+                        else send(200, """{"assets":[{"name":"update.json","id":7,"size":5},{"name":"Sheer.apk","id":8,"size":${body.size}}]}""".toByteArray())
+                    }
+                    path == "/repos/o/r/releases/assets/8" -> {
+                        apiAuth.add(auth); accepts.add(x.requestHeaders.getFirst("Accept"))
+                        if (auth != "Bearer $token") send(wrongStatus, "{}".toByteArray())
+                        else send(302, ByteArray(0), extra = mapOf("Location" to if (evilLocation) "http://evil.example/file" else "http://localhost:${srv.address.port}/signed/xyz"))
+                    }
+                    path == "/signed/xyz" -> {
+                        signedAuth.add(auth); val range = x.requestHeaders.getFirst("Range"); signedRange.add(range)
+                        if (range != null && range.startsWith("bytes=")) {
+                            val from = range.removePrefix("bytes=").removeSuffix("-").toInt()
+                            send(206, body.copyOfRange(from, body.size), "application/octet-stream")
+                        } else send(200, body, "application/octet-stream")
+                    }
+                    else -> send(404, "{}".toByteArray())
+                }
+            } catch (e: Throwable) { e.printStackTrace(); runCatching { x.close() } }
+        }
+        srv.start()
+    }
+    fun stop() = srv.stop(0)
+}
+
+private fun ghTests() {
+    section("Private repository updates (GitHub API with a token)")
+    val token = "github_pat_TEST0000000000000000000000000000"
+    val data = ByteArray(5000) { (it * 31 + 7).toByte() }
+    run {
+        val f = FakeGh(token, data)
+        val rel = GhRelease(f.base, "o", "r", "latest", token)
+        val a = rel.assets()
+        check("the release's files are listed with their ids", a.keys == setOf("update.json", "Sheer.apk") && a["Sheer.apk"]!!.id == 8L && a["Sheer.apk"]!!.size == 5000L)
+        val c = rel.open(a["Sheer.apk"]!!, 0)
+        val got = c.inputStream.use { it.readBytes() }
+        check("a file comes through the API redirect, complete (${got.size} bytes)", c.responseCode == 200 && got.contentEquals(data))
+        check("the token went to the API host (every API call carried it) and asked for octet-stream", f.apiAuth.all { it == "Bearer $token" } && f.accepts.all { it == "application/octet-stream" })
+        check("the token was NOT sent to the file host the redirect pointed to", f.signedAuth.isNotEmpty() && f.signedAuth.all { it == null })
+        val r = rel.open(a["Sheer.apk"]!!, 1234)
+        val part = r.inputStream.use { it.readBytes() }
+        check("a resumed download asks the file host for the rest (206, ${part.size} bytes) and still sends no token", r.responseCode == 206 && part.contentEquals(data.copyOfRange(1234, 5000)) && f.signedRange.last() == "bytes=1234-" && f.signedAuth.all { it == null })
+        f.stop()
+    }
+    run {
+        val f = FakeGh(token, data)
+        val bad = GhRelease(f.base, "o", "r", "latest", "github_pat_WRONG000000000000000000000000000000")
+        val e = runCatching { bad.assets() }.exceptionOrNull()
+        check("a wrong token gives a clear message (GitHub says 404 for private things)", e is java.io.IOException && e.message!!.contains("cannot find the release"))
+        check("no error message contains the token", e?.message?.contains("WRONG0") != true)
+        f.stop()
+        val g = FakeGh(token, data, wrongStatus = 401)
+        val e2 = runCatching { GhRelease(g.base, "o", "r", "latest", "github_pat_WRONG000000000000000000000000000000").assets() }.exceptionOrNull()
+        check("an expired token is reported as that", e2 is java.io.IOException && e2.message!!.contains("does not accept this token") && e2.message!!.contains("WRONG0").not())
+        g.stop()
+        val h = FakeGh(token, data, evilLocation = true)
+        val rel = GhRelease(h.base, "o", "r", "latest", token)
+        check("a redirect to a plain http site on the internet is refused", runCatching { rel.open(rel.assets()["Sheer.apk"]!!) }.exceptionOrNull() is java.io.IOException)
+        h.stop()
+    }
+    check("the token is never sent over plain http to a real host", runCatching { GhRelease("http://api.github.com", "o", "r", "latest", token) }.exceptionOrNull() is IllegalArgumentException)
+    check("a token with a space in it is refused before anything is sent", runCatching { GhRelease("https://api.github.com", "o", "r", "latest", "abc def") }.exceptionOrNull() is IllegalArgumentException)
 }
 
 private fun generatorTests() {

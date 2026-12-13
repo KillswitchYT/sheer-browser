@@ -125,7 +125,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
             val n = picked.firstOrNull()?.toIntOrNull()
             if (!yes || n == null || n !in opts.indices) {
                 done(request.dismiss())
-            } else if (!generated(opts[n]) || tab.incognito || !Bitwarden.canSave(app)) {
+            } else if (!generated(opts[n]) || tab.incognito || !Bitwarden.canSave(app) || !Privacy.bitwarden) {
                 done(request.confirm(opts[n]))
             } else {
                 val opt = opts[n]
@@ -157,7 +157,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         if (opt == null || tab.incognito || !Bitwarden.canSave(app)) return GeckoResult.fromValue(request.dismiss())
         val e = opt.value
         val out = GeckoResult<PromptDelegate.PromptResponse>()
-        Bitwarden.ensureUnlocked("Unlock Bitwarden to save this password") { ok ->
+        val after: (Boolean) -> Unit = { ok ->
             if (!ok) {
                 out.complete(request.dismiss())
             } else {
@@ -168,7 +168,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
                 } else {
                     val who = if (e.username.isEmpty()) "this login" else e.username
                     question(
-                        request, "Update the password?", "Replace the saved password for $who on $site in Bitwarden?", "Update", "Not now",
+                        request, "Update the password?", "Replace the saved password for $who on $site ${if (Privacy.bitwarden) "in Bitwarden" else "on this phone"}?", "Update", "Not now",
                     ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }.accept(
                         GeckoResult.Consumer<PromptDelegate.PromptResponse> { out.complete(it) },
                         GeckoResult.Consumer<Throwable> { out.complete(request.dismiss()) },
@@ -176,6 +176,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
                 }
             }
         }
+        if (Privacy.bitwarden) Bitwarden.ensureUnlocked("Unlock Bitwarden to save this password", after) else after(true) // convenient mode keeps logins on the phone: nothing to unlock
         return out
     }
 

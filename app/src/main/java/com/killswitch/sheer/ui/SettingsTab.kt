@@ -8,6 +8,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.killswitch.sheer.LocalLogins
 import com.killswitch.sheer.Privacy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -80,8 +86,8 @@ internal fun Section(index: Int, seen: MutableSet<Any>, title: String, sub: Stri
 
 /** One feature with two sides, private or convenient. The line under the title spells out what the chosen side does. */
 @Composable
-private fun PrivacyPick(title: String, privateText: String, convenientText: String, isPrivate: Boolean, onPick: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().topHairline().padding(vertical = 14.dp)) {
+private fun PrivacyPick(title: String, privateText: String, convenientText: String, isPrivate: Boolean, first: Boolean = false, onPick: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topHairline()).padding(vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(title, modifier = Modifier.weight(1f), style = ts(16f, weight = FontWeight.Bold))
             Side("Private", isPrivate) { onPick(true) }
@@ -237,43 +243,429 @@ private fun ago(t: Long): String {
     return when { m < 1 -> "synced just now"; m < 60 -> "synced $m min ago"; m < 1440 -> "synced ${m / 60} h ago"; else -> "synced ${m / 1440} days ago" }
 }
 
-/** The Bitwarden account: add, unlock, sync, lock, and the switches for filling and saving. */
+/** The settings pages. The hub lists them, a page shows one topic. */
+private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
+    APPEARANCE("Appearance", Ic.Sun, "Theme, and where the bars sit."),
+    PASSWORDS("Passwords", Ic.Lock, "Where your logins are kept, and how they are filled."),
+    PRIVACY("Privacy", Ic.Shield, "Applied to every page, right away."),
+    SEARCH("Search", Ic.Search, "What the address bar uses for anything that is not a web address."),
+    BROWSING("Browsing", Ic.World, "Page gestures, video, and links that belong to other apps."),
+    DOWNLOADS("Downloads", Ic.Download, "Files a page sends you land in the Downloads folder."),
+    IMPORT("Import from Firefox", Ic.File, "Firefox for Android has no export, so these take files made on a PC."),
+    CLEAR("Clear browsing data", Ic.Trash, "History is in the History tab. Cookies can be removed here but not listed."),
+    PERFORMANCE("Performance and tests", Ic.Setup, "Switches for finding what makes scrolling heavy, and the tools to measure it."),
+    UPDATES("Updates", Ic.Reload, "Only when you tap. GitHub can see your IP address while it checks."),
+    ABOUT("About", Ic.Info, "Sheer is the Firefox engine in a new coat."),
+}
+
+/** A small bold label over one block of rows, like the labels over the fields in a form. */
 @Composable
-private fun PasswordRows() {
+private fun Group(index: Int, seen: MutableSet<Any>, key: String, label: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("set-$key-$index")), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (label != null) BasicText(label, Modifier.padding(start = 4.dp), style = ts(16f, weight = FontWeight.ExtraBold))
+        Block(content)
+    }
+}
+
+/** One row of the hub: an accent tile with the icon, the name, one live line about its state, and a chevron. */
+@Composable
+private fun HubRow(page: SetPage, summary: String, index: Int, seen: MutableSet<Any>, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("hub-${page.name}"))) {
+        LiquidPanel(
+            glassBackdrop(), Modifier.fillMaxWidth().pressable(onClick), overScene = true,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(42.dp).background(Aura.Accent.copy(alpha = .16f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                    Icon(page.icon, Aura.AccentText, Modifier.size(22.dp))
+                }
+                Spacer(Modifier.size(14.dp))
+                Column(Modifier.weight(1f)) {
+                    BasicText(page.title, style = ts(17f, weight = FontWeight.Bold), maxLines = 1)
+                    BasicText(summary, style = ts(13f, Aura.Muted), maxLines = 1)
+                }
+                Icon(Ic.Chevron, Aura.Muted, Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageHead(page: SetPage, onBack: () -> Unit) {
+    Row(Modifier.padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(44.dp).background(Aura.overlay(.12f), CircleShape).pressable(onBack), contentAlignment = Alignment.Center) {
+            Icon(Ic.Back, Aura.Text, Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BasicText(page.title, style = ts(26f, weight = FontWeight.ExtraBold))
+            BasicText(page.sub, style = ts(14f, Aura.Muted))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pages
+
+@Composable
+private fun AppearancePage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    val sysDark = isSystemInDarkTheme()
+    var theme by remember { mutableIntStateOf(Settings.theme(ctx)) }
+    var top by remember { mutableStateOf(UiPrefs.addressTop) }
+    var under by remember { mutableStateOf(UiPrefs.pageUnder) }
+    var frosted by remember { mutableStateOf(UiPrefs.frosted) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "look", "Theme") {
+            THEMES.forEachIndexed { i, name ->
+                Choice(name, null, theme == i, i == 0) {
+                    theme = i
+                    Settings.setInt(ctx, "th", i)
+                    Aura.apply(i, sysDark)
+                    Gecko.applyColorScheme(ctx)
+                }
+            }
+        }
+        Group(1, seen, "look", "Bars and glass") {
+            ToggleRow("Bars at the top", "The tab bar goes to the very top and the address bar sits under it.", top, true) {
+                top = it; Settings.flag(ctx, "top", it); UiPrefs.addressTop = it
+            }
+            ToggleRow("Frosted glass", "Blurs and tints the bars so their text stays readable on any page. Off is clear glass.", frosted, false) {
+                frosted = it; Settings.flag(ctx, "frost2", it); UiPrefs.frosted = it
+            }
+            ToggleRow("Page scrolls under the bars", "The glass blurs the page. The end of a page can hide behind the bars.", under, false) {
+                under = it; Settings.flag(ctx, "under", it); UiPrefs.pageUnder = it
+            }
+        }
+    }
+}
+
+/** The Bitwarden rows: the account, the vault, and what the vault does. Only drawn when the password manager is private. */
+@Composable
+private fun BitwardenGroups(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
     @Suppress("UNUSED_VARIABLE") val seenChange = Bitwarden.version // reading it makes this block redraw when the vault changes
     val busy = Bitwarden.status
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(1, seen, "bw", "Bitwarden") {
+            if (busy != null) StatusRow(busy, true)
+            if (!Bitwarden.hasAccount()) {
+                LinkRow(Ic.Lock, "Add a Bitwarden account", busy == null) { BitwardenAsks.addAccount(ctx) }
+                StatusRow("Works with bitwarden.com, bitwarden.eu and your own server. Your key stays in memory only while the vault is unlocked.", false)
+            } else {
+                ValueRow("Account", Bitwarden.email() + " on " + Bitwarden.serverLabel(), busy == null)
+                if (Bitwarden.unlocked()) {
+                    val note = Bitwarden.skippedNote()
+                    ValueRow("Vault", "${Bitwarden.count()} logins, ${ago(Bitwarden.syncedAt)}" + (if (note.isNotEmpty()) " ($note)" else ""), false)
+                    LinkRow(Ic.Reload, "Sync now", false) { Bitwarden.syncNow(ctx) { err -> if (err != null) Bitwarden.notice("Could not sync", err) } }
+                    LinkRow(Ic.Lock, "Lock now", false) { Bitwarden.lock() }
+                } else {
+                    LinkRow(Ic.Lock, "Unlock", false) { BitwardenAsks.unlock(ctx) }
+                }
+            }
+        }
+        if (Bitwarden.hasAccount()) {
+            Group(2, seen, "bw", "Vault options") {
+                LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), true) { BitwardenAsks.lockAfter(ctx) }
+                LinkRow(Ic.Lock, "Strong passwords: " + Bitwarden.genLength(ctx) + " characters", false) { BitwardenAsks.genLength(ctx) }
+                LinkRow(Ic.Trash, "Remove the account from this phone", false) { BitwardenAsks.remove(ctx) }
+            }
+        }
+        Group(3, seen, "bw", "Check") {
+            LinkRow(Ic.Shield, "Run a security check", true) { Bitwarden.securityCheck(ctx) { lines -> Bitwarden.notice("Security check", lines.joinToString("\n\n")) } }
+        }
+    }
+}
+
+/** One saved login on this phone. The first tap asks, the second deletes. */
+@Composable
+private fun LoginRow(host: String, username: String, first: Boolean, onDelete: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(confirm) { if (confirm) { delay(4000); confirm = false } }
+    Row(
+        Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topHairline()).pressable { if (confirm) onDelete() else confirm = true }.padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(host, style = ts(16f, weight = FontWeight.Bold), maxLines = 1)
+            BasicText(if (confirm) "Tap again to delete" else username.ifEmpty { "(no username)" }, style = ts(13f, if (confirm) Aura.Rose else Aura.Muted), maxLines = 1)
+        }
+        Icon(Ic.Trash, if (confirm) Aura.Rose else Aura.Muted, Modifier.size(20.dp))
+    }
+}
+
+/** The convenient side: logins kept on this phone. */
+@Composable
+private fun LocalGroups(seen: MutableSet<Any>) {
+    @Suppress("UNUSED_VARIABLE") val seenChange = LocalLogins.version
+    val rows = LocalLogins.rows()
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(1, seen, "local", "Saved on this phone") {
+            if (rows.isEmpty()) StatusRow("Nothing saved yet. Sign in to a site and Sheer keeps the login for next time.", true)
+            rows.take(60).forEachIndexed { i, r -> LoginRow(r.host, r.username, i == 0) { LocalLogins.delete(r.id) } }
+            if (rows.size > 60) StatusRow("${rows.size - 60} more are saved but not listed here.", false)
+            if (rows.isNotEmpty()) ClearRow("Remove all saved logins", "Cannot be undone.", false) { LocalLogins.clear() }
+        }
+        Group(2, seen, "local", null) {
+            StatusRow("Kept in a file that only this app can read, locked with a key from the phone's secure hardware. There is no master password and no sync: anyone who opens Sheer on your unlocked phone can have these filled.", true)
+        }
+    }
+}
+
+@Composable
+private fun PasswordsPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
     var fill by remember { mutableStateOf(Bitwarden.fillOn(ctx)) }
     var save by remember { mutableStateOf(Bitwarden.saveOn(ctx)) }
     var askUpd by remember { mutableStateOf(Bitwarden.askUpdate(ctx)) }
-    if (busy != null) StatusRow(busy, true)
-    if (!Bitwarden.hasAccount()) {
-        LinkRow(Ic.Lock, "Add a Bitwarden account", busy == null) { BitwardenAsks.addAccount(ctx) }
-        StatusRow("Works with bitwarden.com, bitwarden.eu and your own server. Your key stays in memory only while the vault is unlocked.", false)
-    } else {
-        ValueRow("Account", Bitwarden.email() + " on " + Bitwarden.serverLabel(), busy == null)
-        if (Bitwarden.unlocked()) {
-            val note = Bitwarden.skippedNote()
-            ValueRow("Vault", "${Bitwarden.count()} logins, ${ago(Bitwarden.syncedAt)}" + (if (note.isNotEmpty()) " ($note)" else ""), false)
-            LinkRow(Ic.Reload, "Sync now", false) { Bitwarden.syncNow(ctx) { err -> if (err != null) Bitwarden.notice("Could not sync", err) } }
-            LinkRow(Ic.Lock, "Lock now", false) { Bitwarden.lock() }
-        } else {
-            LinkRow(Ic.Lock, "Unlock", false) { BitwardenAsks.unlock(ctx) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "pw", "Password manager") {
+            PrivacyPick(
+                "Where logins live",
+                "Bitwarden: your own vault, locked with your master password. Sheer fills and saves through it.",
+                "On this phone, like Firefox: no master password and no account. Quick, but not as protected.",
+                Privacy.bitwarden, first = true,
+            ) { Privacy.pickPasswords(ctx, it) }
         }
-        ToggleRow("Fill passwords on pages", "Logins from your vault are put into login forms. Needs the vault unlocked: Sheer asks when a page has a login form.", fill, false) {
-            fill = it; Settings.flag(ctx, "bwfill", it); Gecko.applyLoginFill(ctx)
+        AnimatedVisibility(Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { BitwardenGroups(seen) }
+        AnimatedVisibility(!Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { LocalGroups(seen) }
+        Group(4, seen, "pw", "Filling and saving") {
+            ToggleRow("Fill passwords on pages", "Saved logins are put into login forms. With Bitwarden the vault must be unlocked: Sheer asks when a page has a login form.", fill, true) {
+                fill = it; Settings.flag(ctx, "bwfill", it); Gecko.applyLoginFill(ctx)
+            }
+            ToggleRow("Offer to save passwords", "After you sign in to a site, a new login is saved at once. Never in private tabs.", save, false) {
+                save = it; Settings.flag(ctx, "bwsave", it)
+            }
+            ToggleRow("Ask before replacing a saved password", "Off: a changed password is saved at once (Bitwarden keeps the old one in the item's history). On: Sheer asks first, so a mistyped password cannot replace a good one.", askUpd, false) {
+                askUpd = it; Settings.flag(ctx, "bwaskupd", it)
+            }
         }
-        ToggleRow("Offer to save passwords", "After you sign in to a site, Sheer asks whether to save the login or update a changed password. Never in private tabs.", save, false) {
-            save = it; Settings.flag(ctx, "bwsave", it)
-        }
-        ToggleRow("Ask before replacing a saved password", "Off: a changed password is saved at once and the old one stays in the item's history in Bitwarden. On: Sheer asks first, so a mistyped password cannot replace a good one.", askUpd, false) {
-            askUpd = it; Settings.flag(ctx, "bwaskupd", it)
-        }
-        LinkRow(Ic.Clock, "Lock: " + BitwardenAsks.lockLabel(Bitwarden.lockMinutes(ctx)), false) { BitwardenAsks.lockAfter(ctx) }
-        LinkRow(Ic.Lock, "Strong passwords: " + Bitwarden.genLength(ctx) + " characters", false) { BitwardenAsks.genLength(ctx) }
-        LinkRow(Ic.Trash, "Remove the account from this phone", false) { BitwardenAsks.remove(ctx) }
     }
-    LinkRow(Ic.Lock, "Run a security check", false) { Bitwarden.securityCheck(ctx) { lines -> Bitwarden.notice("Security check", lines.joinToString("\n\n")) } }
+}
+
+@Composable
+private fun PrivacyPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var safe by remember { mutableStateOf(Settings.safeBrowsing(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "priv", "Mode") {
+            Choice("Private", "Trackers blocked, secure pages only, translation on this phone, passwords in Bitwarden.", Privacy.mode == Privacy.PRIVATE, true) { Privacy.choose(ctx, Privacy.PRIVATE) }
+            Choice("Convenient", "Fewer broken sites, instant translation through Google, passwords kept on this phone like Firefox.", Privacy.mode == Privacy.CONVENIENT, false) { Privacy.choose(ctx, Privacy.CONVENIENT) }
+            Choice("Advanced", "Pick private or convenient for each feature yourself.", Privacy.mode == Privacy.ADVANCED, false) { Privacy.choose(ctx, Privacy.ADVANCED) }
+        }
+        AnimatedVisibility(
+            Privacy.mode == Privacy.ADVANCED,
+            enter = expandVertically(tween(260)) + fadeIn(tween(260)),
+            exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
+        ) {
+            Group(1, seen, "priv", "Each feature") {
+                PrivacyPick(
+                    "Translate", "Runs on this phone. The first time for a language it downloads a model from Mozilla.",
+                    "Google Translate: instant, but Google sees the address and text of the page.",
+                    Privacy.onlineTranslate.not(), first = true,
+                ) { Privacy.pickTranslate(ctx, it) }
+                PrivacyPick(
+                    "Tracking protection", "Strict: blocks trackers, fingerprinting and crypto miners. Some sites break.",
+                    "Standard: blocks the well known trackers and breaks fewer sites.",
+                    Privacy.strictTracking,
+                ) { Privacy.pickTracking(ctx, it) }
+                PrivacyPick(
+                    "Secure pages", "HTTPS only: pages that cannot be loaded securely are refused.",
+                    "Old plain http pages load too.",
+                    Privacy.httpsOnly,
+                ) { Privacy.pickHttps(ctx, it) }
+                PrivacyPick(
+                    "Passwords", "Bitwarden: your own vault, locked with your master password.",
+                    "Kept on this phone like Firefox does: no master password, nothing to unlock.",
+                    Privacy.bitwarden,
+                ) { Privacy.pickPasswords(ctx, it) }
+            }
+        }
+        Group(2, seen, "priv", "Safety") {
+            ToggleRow("Dangerous site warnings", "A list of bad sites, checked on the phone.", safe, true) {
+                safe = it; Settings.flag(ctx, "sb", it); Gecko.applySafeBrowsing(ctx)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var engine by remember { mutableIntStateOf(Settings.engine(ctx)) }
+    var sugOnline by remember { mutableStateOf(Settings.onlineSuggest(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "search", "Search engine") {
+            UrlInput.ENGINES.forEachIndexed { i, e ->
+                Choice(e.name, if (e.name == "Google") "Google can log what you search." else null, engine == i, i == 0) { engine = i; Settings.setEngine(ctx, i) }
+            }
+        }
+        Group(1, seen, "search", "Suggestions") {
+            ToggleRow(
+                "Search suggestions",
+                "Shows what the search engine suggests while you type, so it sees every letter even if you never press go. Not available for Startpage. Your history and bookmarks are always suggested, on this phone only.",
+                sugOnline, true,
+            ) { sugOnline = it; Settings.flag(ctx, "sugonline", it) }
+        }
+    }
+}
+
+@Composable
+private fun BrowsingPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
+    var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
+    var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "browse", "Pages and video") {
+            ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
+            ToggleRow("Picture in picture", "A fullscreen video keeps playing in a small window when you leave Sheer.", pipOn, false) { pipOn = it; Settings.flag(ctx, "pip", it) }
+        }
+        Group(1, seen, "browse", "Links to other apps") {
+            Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, true) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
+            Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
+            Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
+    var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "dl", null) {
+            ToggleRow("Ask before downloading", "Shows the file name, size and site first. Cancel stops it before anything is saved.", askDl, true) { askDl = it; Settings.flag(ctx, "askdl", it) }
+            ToggleRow(
+                "Fast downloads",
+                "Big files come over 8 connections at once and can be paused or continued later, even from a new link. Off: one plain stream that cannot be continued (for sites whose link works only once).",
+                fastDl, false,
+            ) { fastDl = it; Settings.flag(ctx, "fastdl", it) }
+        }
+    }
+}
+
+@Composable
+private fun ClearPage(browser: Browser, seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "clear", null) {
+            val gc = { Gecko.runtime(ctx).storageController }
+            ClearRow("Clear history", "Every page in the History tab.", true) { History.clear(ctx) }
+            ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
+                gc().clearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
+            }
+            ClearRow("Clear the cache", "Saved copies of pages and images. Pages load slower once.", false) {
+                gc().clearData(StorageController.ClearFlags.ALL_CACHES)
+            }
+            val host = UrlInput.host(browser.current?.url.orEmpty()).takeIf { browser.current?.incognito != true && it.isNotEmpty() && !it.contains(':') }
+            if (host != null) {
+                ClearRow("Clear data for $host", "Cookies and site data for the open page only.", false) {
+                    gc().clearDataFromHost(host, StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PerformancePage(browser: Browser, seen: MutableSet<Any>, listState: androidx.compose.foundation.lazy.LazyListState, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    var calm by remember { mutableStateOf(UiPrefs.calmGlass) }
+    var skipHid by remember { mutableStateOf(UiPrefs.skipHidden) }
+    var testHide by remember { mutableStateOf(UiPrefs.testHide) }
+    var flatPanels by remember { mutableStateOf(UiPrefs.flatPanels) }
+    var fastPage by remember { mutableStateOf(Settings.fastPage(ctx)) }
+    var realBlocks by remember { mutableStateOf(Settings.realBlocks(ctx)) }
+    var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "perf", "Switches") {
+            ToggleRow("Fast page drawing", "Stops the engine from reporting the screen to its compositor after every frame. Nothing changes on screen. Takes effect after you swipe Sheer away and open it again.", fastPage, true) {
+                fastPage = it; Settings.flag(ctx, "fastpage", it)
+            }
+            ToggleRow("Real glass on the big blocks", "The blocks in these screens are plain tinted shapes, which scroll smoothly. On gives the real refraction, which makes them lag.", realBlocks, false) {
+                realBlocks = it; Settings.flag(ctx, "realblocks", it); UiPrefs.realBlockGlass = it
+            }
+            ToggleRow("Skip hidden background", "Does not paint the glass background where a page already covers the whole screen. Nothing changes on screen.", skipHid, false) {
+                skipHid = it; Settings.flag(ctx, "skiphid", it); UiPrefs.skipHidden = it
+            }
+            ToggleRow("Calm glass while scrolling", "While a page moves, the bars stop bending it and bring the bend back when it rests.", calm, false) {
+                calm = it; Settings.flag(ctx, "calm", it); UiPrefs.calmGlass = it
+            }
+        }
+        Group(1, seen, "perf", "Experiments") {
+            ToggleRow("Hide the bars while scrolling", "The bars disappear while a page moves. Only to see whether the glass costs anything.", testHide, true) {
+                testHide = it; Settings.flag(ctx, "testhide", it); UiPrefs.testHide = it
+            }
+            ToggleRow("Flat panels", "The big glass blocks are drawn as plain tinted shapes. Only to see what their glass costs.", flatPanels, false) {
+                flatPanels = it; Settings.flag(ctx, "flatpanels", it); UiPrefs.flatPanels = it
+            }
+            ToggleRow("Run at 60 Hz", "Asks Android for 60 Hz. Some phones ignore it, Smoothness shows what ran.", cap60, false) {
+                cap60 = it; Settings.flag(ctx, "cap60", it); UiPrefs.cap60 = it
+                (ctx as? android.app.Activity)?.let { a -> applyRefreshCap(a, it) }
+            }
+        }
+        Group(2, seen, "perf", "Tools") {
+            LinkRow(Ic.Alert, "Recent stops", true) { onNotice("Recent stops", CrashLog.recent(ctx)) }
+            LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
+            LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
+            LinkRow(Ic.Clock, "Plain page test (finger, stock against fix)", false) {
+                val t = browser.current
+                if (t == null || t.url.isBlank()) {
+                    browser.toast("Open a long web page in Browse first, like a Wikipedia article")
+                } else {
+                    ctx.startActivity(Intent(ctx, PlainTestActivity::class.java).putExtra("url", t.url))
+                }
+            }
+            LinkRow(Ic.Clock, "Page scroll test (about 20 seconds)", false) {
+                val t = browser.current
+                if (t == null || t.session == null || t.url.isBlank()) {
+                    browser.toast("Open a long web page in Browse first, like a Wikipedia article")
+                } else {
+                    AutoTest.pageRequest++
+                    onOpenBrowse()
+                }
+            }
+            LinkRow(Ic.Clock, "Auto test (about 20 seconds)", false) {
+                if (!testing) {
+                    testing = true
+                    browser.toast("Auto test running. Do not touch the screen.")
+                    scope.launch {
+                        val r = runCatching { AutoTest.run(listState) }.getOrElse { "The test stopped: ${it.message}" }
+                        testing = false
+                        onNotice("Auto test", r + "\nfps is how many frames per second the screen got while this page scrolled. 60 is smooth.")
+                    }
+                }
+            }
+            LinkRow(Ic.Reload, "Reset smoothness counter", false) {
+                FrameMeter.reset()
+                onNotice("Counter reset", "Go to a page, scroll it for about ten seconds, then open Smoothness.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(seen: MutableSet<Any>, onNotice: (String, String) -> Unit) {
+    val ctx = LocalContext.current
+    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "about", null) {
+            ValueRow("Version", version, true)
+            ValueRow("Engine", "Gecko", false)
+            LinkRow(
+                Ic.Info, "What Sheer collects", false,
+            ) {
+                onNotice(
+                    "Nothing",
+                    "Sheer has no account, no analytics, no ads and no server of its own. The sites you open see your connection, " +
+                        "and the Firefox engine inside also talks to Mozilla for some services. The full list is still being checked. " +
+                        "Camera, microphone and location are only used when a site asks and you tap Allow.",
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -285,241 +677,80 @@ private fun ImportRows(browser: Browser) {
     StatusRow("On the PC, with Firefox Sync on: export bookmarks (Bookmarks, Manage bookmarks, Import and Backup, Export to HTML), close Firefox and copy places.sqlite from your profile folder (about:support shows it), and export logins from about:logins. Copy the files to this phone. Cookies, open tabs and extensions cannot be moved.", false)
 }
 
+// ---------------------------------------------------------------- the hub
+
+/** One live line under each name in the hub, so the list says how things are set without opening them. */
 @Composable
-fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
+private fun summaryOf(page: SetPage): String {
     val ctx = LocalContext.current
-    val sysDark = isSystemInDarkTheme()
-    var theme by remember { mutableIntStateOf(Settings.theme(ctx)) }
-    var engine by remember { mutableIntStateOf(Settings.engine(ctx)) }
-    var safe by remember { mutableStateOf(Settings.safeBrowsing(ctx)) }
-    var top by remember { mutableStateOf(UiPrefs.addressTop) }
-    var under by remember { mutableStateOf(UiPrefs.pageUnder) }
-    var frosted by remember { mutableStateOf(UiPrefs.frosted) }
-    var calm by remember { mutableStateOf(UiPrefs.calmGlass) }
-    var skipHid by remember { mutableStateOf(UiPrefs.skipHidden) }
-    var testHide by remember { mutableStateOf(UiPrefs.testHide) }
-    var flatPanels by remember { mutableStateOf(UiPrefs.flatPanels) }
-    var fastPage by remember { mutableStateOf(Settings.fastPage(ctx)) }
-    var realBlocks by remember { mutableStateOf(Settings.realBlocks(ctx)) }
-    var cap60 by remember { mutableStateOf(UiPrefs.cap60) }
-    var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
-    var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
-    var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
-    var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
-    var sugOnline by remember { mutableStateOf(Settings.onlineSuggest(ctx)) }
-    var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
-    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    var testing by remember { mutableStateOf(false) }
+    @Suppress("UNUSED_VARIABLE") val a = Bitwarden.version
+    @Suppress("UNUSED_VARIABLE") val b = LocalLogins.version
+    return when (page) {
+        SetPage.APPEARANCE -> THEMES.getOrElse(Settings.theme(ctx)) { "Dark" } + if (UiPrefs.addressTop) ", bars at the top" else ", bars at the bottom"
+        SetPage.PASSWORDS ->
+            if (Privacy.bitwarden) (if (Bitwarden.hasAccount()) "Bitwarden, " + (if (Bitwarden.unlocked()) "${Bitwarden.count()} logins" else "locked") else "Bitwarden, not set up")
+            else "On this phone, ${LocalLogins.count()} logins"
+        SetPage.PRIVACY -> when (Privacy.mode) { Privacy.PRIVATE -> "Private"; Privacy.CONVENIENT -> "Convenient"; else -> "Advanced" }
+        SetPage.SEARCH -> UrlInput.ENGINES.getOrNull(Settings.engine(ctx))?.name ?: "Search engine"
+        SetPage.BROWSING -> when (Settings.linkApps(ctx)) { 0 -> "Ask before opening other apps"; 1 -> "Open other apps"; else -> "Never open other apps" }
+        SetPage.DOWNLOADS -> if (Settings.askDownload(ctx)) "Asks first" else "Saves at once"
+        SetPage.IMPORT -> "Bookmarks, history, passwords"
+        SetPage.CLEAR -> "History, cookies, cache"
+        SetPage.PERFORMANCE -> "Smoothness and tests"
+        SetPage.UPDATES -> when (val s = Updater.state) {
+            is Updater.State.UpToDate -> "Up to date (${s.version})"
+            is Updater.State.Available -> "An update is ready"
+            is Updater.State.Working -> "Updating..."
+            is Updater.State.Failed -> "Last check failed"
+            else -> "Tap to check"
+        }
+        SetPage.ABOUT -> "Sheer " + (runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "")
+    }
+}
 
-    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        item { Column(Modifier.staggerIn(0, seen.add("set-head"))) { PageTitle("Settings", "Kept on this phone only") } }
+@Composable
+fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, active: Boolean, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
+    var openName by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = SetPage.values().firstOrNull { it.name == openName }
+    var shown by remember { mutableStateOf(SetPage.APPEARANCE) }   // the page that stays on screen while it slides away
+    if (open != null) shown = open
+    BackHandler(enabled = active && open != null) { openName = null }
 
-        item {
-            Section(1, seen, "Appearance", "Theme, and where the bars sit.") {
-                THEMES.forEachIndexed { i, name ->
-                    Choice(name, null, theme == i, i == 0) {
-                        theme = i
-                        Settings.setInt(ctx, "th", i)
-                        Aura.apply(i, sysDark)
-                        Gecko.applyColorScheme(ctx)
-                    }
-                }
-                ToggleRow("Bars at the top", "The tab bar goes to the very top and the address bar sits under it.", top, false) {
-                    top = it; Settings.flag(ctx, "top", it); UiPrefs.addressTop = it
-                }
-                ToggleRow("Frosted glass", "Blurs and tints the bars so their text stays readable on any page. Off is clear glass.", frosted, false) {
-                    frosted = it; Settings.flag(ctx, "frost2", it); UiPrefs.frosted = it
-                }
-                ToggleRow("Page scrolls under the bars", "The glass blurs the page. The end of a page can hide behind the bars.", under, false) {
-                    under = it; Settings.flag(ctx, "under", it); UiPrefs.pageUnder = it
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            open == null,
+            enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 6 },
+            exit = fadeOut(tween(150)) + slideOutHorizontally(tween(220)) { -it / 6 },
+        ) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { Column(Modifier.staggerIn(0, seen.add("set-head")).padding(bottom = 6.dp)) { PageTitle("Settings", "Kept on this phone only") } }
+                SetPage.values().forEachIndexed { i, p ->
+                    item(key = p.name) { HubRow(p, summaryOf(p), i + 1, seen) { openName = p.name } }
                 }
             }
         }
-
-        item {
-            Section(2, seen, "Performance", "Switches for finding what makes scrolling heavy. Then Smoothness in About shows the result.") {
-                ToggleRow("Fast page drawing", "Stops the engine from reporting the screen to its compositor after every frame, which made the app wait each time. Nothing changes on screen. Takes effect after you swipe Sheer away and open it again. Turn off if pages go blank.", fastPage, true) {
-                    fastPage = it; Settings.flag(ctx, "fastpage", it)
-                }
-                ToggleRow("Real glass on the big blocks", "The blocks in this screen are plain tinted shapes, which scroll smoothly. Turn this on for the real refraction, which makes this screen lag.", realBlocks, false) {
-                    realBlocks = it; Settings.flag(ctx, "realblocks", it); UiPrefs.realBlockGlass = it
-                }
-                ToggleRow("Skip hidden background", "Does not paint the glass background where a page already covers the whole screen. Nothing changes on screen.", skipHid, false) {
-                    skipHid = it; Settings.flag(ctx, "skiphid", it); UiPrefs.skipHidden = it
-                }
-                ToggleRow("Calm glass while scrolling", "While a page moves, the bars stop bending it and bring the bend back when it rests.", calm, false) {
-                    calm = it; Settings.flag(ctx, "calm", it); UiPrefs.calmGlass = it
-                }
-                ToggleRow("Test: hide the bars while scrolling", "The bars disappear while a page moves. Only to see whether the glass costs anything.", testHide, false) {
-                    testHide = it; Settings.flag(ctx, "testhide", it); UiPrefs.testHide = it
-                }
-                ToggleRow("Test: flat panels", "The big glass blocks (like the ones in this screen) are drawn as plain tinted shapes. Only to see what their glass costs.", flatPanels, false) {
-                    flatPanels = it; Settings.flag(ctx, "flatpanels", it); UiPrefs.flatPanels = it
-                }
-                ToggleRow("Test: run at 60 Hz", "Asks Android for 60 Hz. Some phones ignore it, Smoothness shows what ran.", cap60, false) {
-                    cap60 = it; Settings.flag(ctx, "cap60", it); UiPrefs.cap60 = it
-                    (ctx as? android.app.Activity)?.let { a -> applyRefreshCap(a, it) }
-                }
-            }
-        }
-
-        item {
-            Section(3, seen, "Downloads", "Files a page sends you. They land in the Downloads folder.") {
-                ToggleRow("Ask before downloading", "Shows the file name, size and site first. Cancel stops it before anything is saved.", askDl, false) {
-                    askDl = it; Settings.flag(ctx, "askdl", it)
-                }
-                ToggleRow("Fast downloads", "Big files come over 8 connections at once and can be paused or continued later, even from a new link. Off: one plain stream that cannot be continued (for sites whose link works only once). Applies to the next download.", fastDl, false) {
-                    fastDl = it; Settings.flag(ctx, "fastdl", it)
-                }
-            }
-        }
-
-        item {
-            Section(4, seen, "Search", "What the address bar uses for anything that is not a web address.") {
-                UrlInput.ENGINES.forEachIndexed { i, e ->
-                    Choice(e.name, if (e.name == "Google") "Google can log what you search." else null, engine == i, i == 0) {
-                        engine = i; Settings.setEngine(ctx, i)
+        AnimatedVisibility(
+            open != null,
+            enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 5 },
+            exit = fadeOut(tween(150)) + slideOutHorizontally(tween(220)) { it / 5 },
+        ) {
+            val listState = rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                item { PageHead(shown) { openName = null } }
+                item {
+                    when (shown) {
+                        SetPage.APPEARANCE -> AppearancePage(seen)
+                        SetPage.PASSWORDS -> PasswordsPage(seen)
+                        SetPage.PRIVACY -> PrivacyPage(seen)
+                        SetPage.SEARCH -> SearchPage(seen)
+                        SetPage.BROWSING -> BrowsingPage(seen)
+                        SetPage.DOWNLOADS -> DownloadsPage(seen)
+                        SetPage.IMPORT -> Group(0, seen, "import", null) { ImportRows(browser) }
+                        SetPage.CLEAR -> ClearPage(browser, seen)
+                        SetPage.PERFORMANCE -> PerformancePage(browser, seen, listState, onNotice, onOpenBrowse)
+                        SetPage.UPDATES -> Group(0, seen, "updates", null) { UpdateRows() }
+                        SetPage.ABOUT -> AboutPage(seen, onNotice)
                     }
-                }
-                ToggleRow(
-                    "Search suggestions",
-                    "Shows what the search engine suggests while you type, so it sees every letter even if you never press go. Not available for Startpage. Your history and bookmarks are always suggested, on this phone only.",
-                    sugOnline, false,
-                ) { sugOnline = it; Settings.flag(ctx, "sugonline", it) }
-            }
-        }
-
-        item {
-            Section(5, seen, "Browsing", "Page gestures, video, and links that belong to other apps.") {
-                ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
-                ToggleRow("Picture in picture", "A fullscreen video keeps playing in a small window when you leave Sheer.", pipOn, false) { pipOn = it; Settings.flag(ctx, "pip", it) }
-                Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, false) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
-                Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
-                Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }
-            }
-        }
-
-        item {
-            Section(6, seen, "Passwords", "Bitwarden fills and saves your logins. Sheer itself never stores a password.") { PasswordRows() }
-        }
-
-        item {
-            Section(7, seen, "Import from Firefox", "Firefox for Android has no export, so these take files made on a PC.") { ImportRows(browser) }
-        }
-
-        item {
-            Section(8, seen, "Privacy", "Applied to every page, right away.") {
-                Choice("Private", "Trackers blocked, secure pages only, translation on this phone (needs a one-time download of the language).", Privacy.mode == Privacy.PRIVATE, true) {
-                    Privacy.choose(ctx, Privacy.PRIVATE)
-                }
-                Choice("Convenient", "Fewer broken sites and instant translation through Google, which then sees the pages you translate.", Privacy.mode == Privacy.CONVENIENT, false) {
-                    Privacy.choose(ctx, Privacy.CONVENIENT)
-                }
-                Choice("Advanced", "Pick private or convenient for each feature yourself.", Privacy.mode == Privacy.ADVANCED, false) {
-                    Privacy.choose(ctx, Privacy.ADVANCED)
-                }
-                AnimatedVisibility(
-                    Privacy.mode == Privacy.ADVANCED,
-                    enter = expandVertically(tween(260)) + fadeIn(tween(260)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
-                ) {
-                    Column {
-                        PrivacyPick(
-                            "Translate", "Runs on this phone. The first time for a language it downloads a model from Mozilla.",
-                            "Google Translate: instant, but Google sees the address and text of the page.",
-                            Privacy.onlineTranslate.not(),
-                        ) { Privacy.pickTranslate(ctx, it) }
-                        PrivacyPick(
-                            "Tracking protection", "Strict: blocks trackers, fingerprinting and crypto miners. Some sites break.",
-                            "Standard: blocks the well known trackers and breaks fewer sites.",
-                            Privacy.strictTracking,
-                        ) { Privacy.pickTracking(ctx, it) }
-                        PrivacyPick(
-                            "Secure pages", "HTTPS only: pages that cannot be loaded securely are refused.",
-                            "Old plain http pages load too.",
-                            Privacy.httpsOnly,
-                        ) { Privacy.pickHttps(ctx, it) }
-                    }
-                }
-                ToggleRow("Dangerous site warnings", "A list of bad sites, checked on the phone.", safe, false) {
-                    safe = it; Settings.flag(ctx, "sb", it); Gecko.applySafeBrowsing(ctx)
-                }
-            }
-        }
-
-        item {
-            Section(9, seen, "Clear browsing data", "History is in the History tab. Cookies can be removed here but not listed.") {
-                val gc = { Gecko.runtime(ctx).storageController }
-                ClearRow("Clear history", "Every page in the History tab.", true) { History.clear(ctx) }
-                ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
-                    gc().clearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
-                }
-                ClearRow("Clear the cache", "Saved copies of pages and images. Pages load slower once.", false) {
-                    gc().clearData(StorageController.ClearFlags.ALL_CACHES)
-                }
-                val host = UrlInput.host(browser.current?.url.orEmpty()).takeIf { browser.current?.incognito != true && it.isNotEmpty() && !it.contains(':') }
-                if (host != null) {
-                    ClearRow("Clear data for $host", "Cookies and site data for the open page only.", false) {
-                        gc().clearDataFromHost(host, StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
-                    }
-                }
-            }
-        }
-
-        item {
-            Section(10, seen, "Updates", "Only when you tap. GitHub can see your IP address while it checks.") { UpdateRows() }
-        }
-
-        item {
-            Section(11, seen, "About", "Sheer is the Firefox engine in a new coat.") {
-                ValueRow("Version", version, true)
-                ValueRow("Engine", "Gecko", false)
-                LinkRow(Ic.Alert, "Recent stops", false) { onNotice("Recent stops", CrashLog.recent(ctx)) }
-                LinkRow(Ic.Info, "Compiled code", false) { onNotice("Compiled code", FrameMeter.compiledReport(ctx)) }
-                LinkRow(Ic.Clock, "Smoothness", false) { onNotice("Smoothness", FrameMeter.report()) }
-                LinkRow(Ic.Clock, "Plain page test (finger, stock against fix)", false) {
-                    val t = browser.current
-                    if (t == null || t.url.isBlank()) {
-                        browser.toast("Open a long web page in Browse first, like a Wikipedia article")
-                    } else {
-                        ctx.startActivity(Intent(ctx, PlainTestActivity::class.java).putExtra("url", t.url))
-                    }
-                }
-                LinkRow(Ic.Clock, "Page scroll test (about 20 seconds)", false) {
-                    val t = browser.current
-                    if (t == null || t.session == null || t.url.isBlank()) {
-                        browser.toast("Open a long web page in Browse first, like a Wikipedia article")
-                    } else {
-                        AutoTest.pageRequest++
-                        onOpenBrowse()
-                    }
-                }
-                LinkRow(Ic.Clock, "Auto test (about 20 seconds)", false) {
-                    if (!testing) {
-                        testing = true
-                        browser.toast("Auto test running. Do not touch the screen.")
-                        scope.launch {
-                            val r = runCatching { AutoTest.run(listState) }.getOrElse { "The test stopped: ${it.message}" }
-                            testing = false
-                            onNotice("Auto test", r + "\nfps is how many frames per second the screen got while Settings scrolled. 60 is smooth. The first and third line are the same build: the gap between them is how much the numbers wobble.")
-                        }
-                    }
-                }
-                LinkRow(Ic.Reload, "Reset smoothness counter", false) {
-                    FrameMeter.reset()
-                    onNotice("Counter reset", "Go to a page, scroll it for about ten seconds, then open Smoothness.")
-                }
-                LinkRow(
-                    Ic.Info, "What Sheer collects", false,
-                ) {
-                    onNotice(
-                        "Nothing",
-                        "Sheer has no account, no analytics, no ads and no server of its own. The sites you open see your connection, " +
-                            "and the Firefox engine inside also talks to Mozilla for some services. The full list is still being checked. " +
-                            "Camera, microphone and location are only used when a site asks and you tap Allow.",
-                    )
                 }
             }
         }

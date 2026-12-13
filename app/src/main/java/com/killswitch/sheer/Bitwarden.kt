@@ -186,7 +186,7 @@ object Bitwarden {
     fun saveOn(c: Context) = Settings.int(c, "bwsave", 1) == 1
 
     /** True when a "save this password?" question makes sense at all. */
-    fun canSave(c: Context) = acct != null && saveOn(c)
+    fun canSave(c: Context) = saveOn(c) && (!Privacy.bitwarden || acct != null)
 
     // ---- locking ----
 
@@ -380,6 +380,7 @@ object Bitwarden {
 
     fun fillWhenReady(domain: String, cb: (Array<Autocomplete.LoginEntry>) -> Unit) {
         val a = app
+        if (!Privacy.bitwarden) return cb(if (a != null && fillOn(a)) LocalLogins.fillFor(domain) else emptyArray()) // convenient: logins kept on this phone
         if (a == null || acct == null || !fillOn(a)) return cb(emptyArray())
         val t0 = SystemClock.elapsedRealtime()
         fun answer(list: Array<Autocomplete.LoginEntry>) { Log.i(TAG, "fill for $domain: ${list.size} login(s) after ${SystemClock.elapsedRealtime() - t0} ms"); cb(list) }
@@ -399,6 +400,7 @@ object Bitwarden {
 
     /** True when saving this would replace a different password (so the question says "Update"). */
     fun wouldUpdate(e: Autocomplete.LoginEntry): Boolean {
+        if (!Privacy.bitwarden) return LocalLogins.wouldUpdate(e)
         val m = findExisting(e.guid, e.origin, e.username, e.password) ?: return false
         return BwVault.password(m) != e.password
     }
@@ -420,6 +422,7 @@ object Bitwarden {
     /** The engine says a login was saved (the person said yes). Creates the item, or changes the password, or adds the user name to a nameless item. */
     fun saveLogin(e: Autocomplete.LoginEntry) {
         val ctx = app ?: return
+        if (!Privacy.bitwarden) { LocalLogins.save(e); return }
         if (e.password.isNullOrEmpty() || e.origin.isNullOrEmpty() || acct == null) return // a strong password arrives here with no site: saveGenerated has it already
         val key = e.origin + "\u0000" + e.username + "\u0000" + e.password
         val now = SystemClock.elapsedRealtime()

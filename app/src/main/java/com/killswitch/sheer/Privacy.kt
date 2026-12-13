@@ -31,6 +31,10 @@ object Privacy {
     var onlineTranslate by mutableStateOf(false)
         private set
 
+    /** Bitwarden (private: your own vault, a master password) against logins kept on this phone like Firefox does (convenient). */
+    var bitwarden by mutableStateOf(true)
+        private set
+
     /** Reads the saved choices. Someone who set things by hand before this existed lands on advanced, so nothing changes under them. */
     fun load(c: Context) {
         strictTracking = Settings.strictTracking(c)
@@ -42,15 +46,29 @@ object Privacy {
             !strictTracking && !httpsOnly && onlineTranslate -> CONVENIENT
             else -> ADVANCED
         }
+        bitwarden = Settings.int(c, "pw_bw", if (mode == CONVENIENT) 0 else 1) == 1
     }
 
     fun choose(c: Context, m: Int) {
         mode = m
         Settings.setInt(c, "pmode", m)
         when (m) {
-            PRIVATE -> set(c, strict = true, https = true, online = false)
-            CONVENIENT -> set(c, strict = false, https = false, online = true)
+            PRIVATE -> { set(c, strict = true, https = true, online = false); setPasswords(c, true) }
+            CONVENIENT -> { set(c, strict = false, https = false, online = true); setPasswords(c, false) }
         }
+    }
+
+    /** The password manager, by hand. Picking it away from the master choice makes the master choice "advanced". */
+    fun pickPasswords(c: Context, private: Boolean) {
+        if (mode != ADVANCED) { mode = ADVANCED; Settings.setInt(c, "pmode", ADVANCED) }
+        setPasswords(c, private)
+    }
+
+    private fun setPasswords(c: Context, private: Boolean) {
+        if (bitwarden == private) return
+        bitwarden = private
+        Settings.flag(c, "pw_bw", private)
+        if (!private) Bitwarden.lock() // leaving Bitwarden wipes its key from memory
     }
 
     /** One feature by hand (advanced mode). */

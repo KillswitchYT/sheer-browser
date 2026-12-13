@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private fun start(b: Bundle?) {
         Privacy.load(this)
         Bitwarden.init(this)
+        LocalLogins.init(this)
         UiPrefs.addressTop = Settings.addressTop(this)
         UiPrefs.pageUnder = Settings.pageUnder(this)
         UiPrefs.frosted = Settings.frosted(this)

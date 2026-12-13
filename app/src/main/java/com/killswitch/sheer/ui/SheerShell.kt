@@ -159,7 +159,7 @@ fun SheerShell(browser: Browser, jump: Int) {
             0 -> BrowseTab(browser, active)
             1 -> TabsTab(browser, pad, seen, onOpen = { switchTo(0) })
             2 -> DownloadsTab(browser, pad, seen, onOpen = { switchTo(0) })
-            else -> SettingsTab(browser, pad, seen, onNotice = { t, m -> dialog = t to m }, onOpenBrowse = { switchTo(0) })
+            else -> SettingsTab(browser, pad, seen, active, onNotice = { t, m -> dialog = t to m }, onOpenBrowse = { switchTo(0) })
         }
     }
 

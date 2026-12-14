@@ -39,8 +39,10 @@ object Gecko {
             .extensionsProcessEnabled(true)
             // Saved logins live in the Bitwarden vault: the engine asks BwStorage for them and fills forms itself.
             .loginAutofillEnabled(Bitwarden.fillOn(app))
-            .build()
-        return GeckoRuntime.create(app, settings).also { rt = it; it.autocompleteStorageDelegate = BwStorage }
+            .automaticFontSizeAdjustment(Settings.autoText(app))
+        // A chosen size only matters when the page text does not follow Android.
+        if (!Settings.autoText(app)) settings.fontSizeFactor(Settings.textPercent(app) / 100f)
+        return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage }
     }
 
     private fun httpsLevel(c: Context) = if (Settings.httpsOnly(c)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
@@ -69,6 +71,14 @@ object Gecko {
 
     /** The "Fill passwords on pages" switch, applied right away. */
     fun applyLoginFill(c: Context) { runtime(c).settings.setLoginAutofillEnabled(Bitwarden.fillOn(c)) }
+
+    /** The text size choice, applied right away. The follow-Android switch is set first, then the factor, so the factor is the last word. */
+    fun applyTextSize(c: Context) {
+        val s = runtime(c).settings
+        val auto = Settings.autoText(c)
+        s.setAutomaticFontSizeAdjustment(auto)
+        if (!auto) s.setFontSizeFactor(Settings.textPercent(c) / 100f)
+    }
 
     fun applyColorScheme(c: Context) { runtime(c).settings.setPreferredColorScheme(colorScheme(c)) }
 }

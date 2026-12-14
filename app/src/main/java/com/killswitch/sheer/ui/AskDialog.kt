@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.killswitch.sheer.DateTimeLogic
 import com.killswitch.sheer.glass.LiquidPanel
 import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.launch
@@ -73,6 +74,8 @@ class Ask(
     val unit: String? = null,
     /** With [input]: the typed text shows as dots and the keyboard does not learn it (a password). */
     val secret: Boolean = false,
+    /** Not null: a date or time picker instead of a text field. The picked value comes back as the text, empty when the person cleared it. */
+    val date: DateSpec? = null,
     val onAnswer: (yes: Boolean, text: String, picked: List<String>) -> Unit,
 )
 
@@ -100,6 +103,8 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
     var text by remember { mutableStateOf(ask.input ?: "") }
     var unit by remember { mutableStateOf(ask.unit ?: ask.units?.firstOrNull() ?: "") }
     var unitsOpen by remember { mutableStateOf(false) }
+    val dateSpec = ask.date
+    var dv by remember { mutableStateOf<DateTimeLogic.Value?>(dateSpec?.start()) }
     val picked = remember {
         mutableStateListOf<String>().also { l ->
             if (ask.multiple) ask.choices?.forEach { if (it.selected && !it.header) l.add(it.id) }
@@ -111,7 +116,7 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
     }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    fun answer(yes: Boolean, one: String? = null) {
+    fun answer(yes: Boolean, one: String? = null, clear: Boolean = false) {
         if (answered) return
         answered = true
         // Typing in the field took keyboard focus off the page. Give it up first so the page is itself again when the answer arrives.
@@ -121,7 +126,8 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
         }
         scope.launch {
             enter.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
-            ask.onAnswer(yes, text, if (one != null) listOf(one) else if (ask.units != null) listOf(unit) else picked.toList())
+            val out = if (dateSpec != null) dv.let { cur -> if (clear || cur == null) "" else DateTimeLogic.format(dateSpec.type, cur) } else text
+            ask.onAnswer(yes, out, if (one != null) listOf(one) else if (ask.units != null) listOf(unit) else picked.toList())
             PageAsks.finish(ask)
         }
     }
@@ -183,6 +189,18 @@ fun AskDialog(backdrop: Backdrop, ask: Ask) {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            if (dateSpec != null) {
+                val cur = dv
+                if (cur != null) {
+                    Spacer(Modifier.size(12.dp))
+                    Box(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) { DatePicker(dateSpec, cur) { dv = it } }
+                    if (!dateSpec.value.isNullOrBlank()) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            BasicText("Clear", Modifier.pressable { answer(true, clear = true) }.padding(horizontal = 18.dp, vertical = 10.dp), style = ts(15f, Aura.Muted, FontWeight.Bold))
                         }
                     }
                 }

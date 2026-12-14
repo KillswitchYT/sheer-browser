@@ -176,6 +176,7 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
                 ) { moreOpen = !moreOpen }
                 AnimatedVisibility(moreOpen, enter = expandVertically(tween(240)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
                     Column {
+                        if (browser.hasHome()) MenuRow(Ic.World, "Homepage", tab != null, plain = true) { close { browser.goHome() } }
                         MenuRow(Ic.Share, "Copy link", hasPage, plain = true) { close { tab?.url?.let { browser.copy(it, "Link") } } }
                     }
                 }

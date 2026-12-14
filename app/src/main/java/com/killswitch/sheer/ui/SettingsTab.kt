@@ -2,6 +2,8 @@ package com.killswitch.sheer.ui
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -314,6 +316,8 @@ private fun AppearancePage(seen: MutableSet<Any>) {
     var top by remember { mutableStateOf(UiPrefs.addressTop) }
     var under by remember { mutableStateOf(UiPrefs.pageUnder) }
     var frosted by remember { mutableStateOf(UiPrefs.frosted) }
+    var autoText by remember { mutableStateOf(Settings.autoText(ctx)) }
+    var pct by remember { mutableIntStateOf(Settings.textPercent(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "look", "Theme") {
             THEMES.forEachIndexed { i, name ->
@@ -336,7 +340,52 @@ private fun AppearancePage(seen: MutableSet<Any>) {
                 under = it; Settings.flag(ctx, "under", it); UiPrefs.pageUnder = it
             }
         }
+        Group(2, seen, "look", "Page text size") {
+            ToggleRow("Match Android's font size", "Pages follow the font size in Android's display settings. Turn off to choose your own.", autoText, true) {
+                autoText = it; Settings.flag(ctx, "autotext", it); Gecko.applyTextSize(ctx)
+            }
+            AnimatedVisibility(
+                !autoText,
+                enter = expandVertically(tween(240)) + fadeIn(tween(240)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
+            ) {
+                TextSizeRow(pct) { pct = it; Settings.setInt(ctx, "textpct", it); Gecko.applyTextSize(ctx) }
+            }
+        }
     }
+}
+
+/** The page text size when it does not follow Android: minus and plus in steps of 10 percent, and a sample line that grows with it. */
+@Composable
+private fun TextSizeRow(pct: Int, onChange: (Int) -> Unit) {
+    val sample by animateFloatAsState(16f * pct / 100f, tween(180), label = "textSample")
+    Column(Modifier.fillMaxWidth().topHairline().padding(vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                BasicText("Text size", style = ts(16f, weight = FontWeight.Bold))
+                BasicText(if (pct == 100) "100%, the normal size" else "$pct%", style = ts(13f, Aura.Muted))
+            }
+            StepButton("-", pct > 50) { onChange((pct - 10).coerceAtLeast(50)) }
+            Spacer(Modifier.size(8.dp))
+            StepButton("+", pct < 200) { onChange((pct + 10).coerceAtMost(200)) }
+        }
+        Spacer(Modifier.size(10.dp))
+        Box(Modifier.fillMaxWidth().animateContentSize(tween(180)).background(Aura.overlay(.08f), RoundedCornerShape(14.dp)).padding(14.dp)) {
+            BasicText("The quick brown fox jumps over the lazy dog.", style = ts(sample.coerceIn(8f, 40f)))
+        }
+        if (pct != 100) {
+            BasicText("Back to 100%", Modifier.padding(top = 6.dp).pressable { onChange(100) }.padding(vertical = 6.dp), style = ts(14f, Aura.AccentText, FontWeight.Bold))
+        }
+    }
+}
+
+@Composable
+private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val a by animateFloatAsState(if (enabled) 1f else .35f, tween(160), label = "stepButton")
+    Box(
+        Modifier.size(44.dp).graphicsLayer { alpha = a }.background(Aura.overlay(.12f), CircleShape).then(if (enabled) Modifier.pressable(onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { BasicText(label, style = ts(22f, weight = FontWeight.ExtraBold)) }
 }
 
 /** The Bitwarden rows: the account, the vault, and what the vault does. Only drawn when the password manager is private. */
@@ -514,6 +563,7 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
     var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
     var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
     var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
+    var home by remember { mutableStateOf(Settings.homepage(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "browse", "Pages and video") {
             ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
@@ -523,6 +573,12 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
             Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, true) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
             Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
             Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }
+        }
+        Group(2, seen, "browse", "Homepage") {
+            Choice("Sheer start page", "New tabs open Sheer's own start page. Private tabs always do.", home.isEmpty(), true) { home = ""; Settings.setStr(ctx, "home", "") }
+            Choice("A page I choose", if (home.isEmpty()) "New tabs open the address you type." else "$home. Tap to change it.", home.isNotEmpty(), false) {
+                askHome(home) { home = it; Settings.setStr(ctx, "home", it) }
+            }
         }
     }
 }
@@ -647,6 +703,17 @@ private fun PerformancePage(browser: Browser, seen: MutableSet<Any>, listState: 
 }
 
 /** Asks for the GitHub token the updater uses for a private repository. The token is kept locked on this phone. */
+private fun askHome(current: String, done: (String) -> Unit) {
+    PageAsks.show(
+        Ask("Homepage", "Type the address of the page new tabs should open.", "Save", "Cancel", input = current) { yes, text, _ ->
+            if (yes) {
+                val url = UrlInput.homepage(text)
+                if (url == null) PageAsks.show(Ask("Not saved", "That is not a web address. Try something like example.com.") { _, _, _ -> }) else done(url)
+            }
+        },
+    )
+}
+
 private fun askToken(ctx: android.content.Context, done: () -> Unit) {
     PageAsks.show(
         Ask(

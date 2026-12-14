@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.killswitch.sheer.ui.Ask
 import com.killswitch.sheer.ui.Choice
+import com.killswitch.sheer.ui.DateSpec
 import com.killswitch.sheer.ui.PageAsks
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.Autocomplete
@@ -35,9 +36,10 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         choices: List<Choice>? = null,
         multiple: Boolean = false,
         secret: Boolean = false,
+        date: DateSpec? = null,
         answer: (Boolean, String, List<String>) -> PromptDelegate.PromptResponse,
     ): GeckoResult<PromptDelegate.PromptResponse> =
-        questionAsync(prompt, title, message, yes, no, input, choices, multiple, secret) { y, text, picked, done -> done(answer(y, text, picked)) }
+        questionAsync(prompt, title, message, yes, no, input, choices, multiple, secret, date) { y, text, picked, done -> done(answer(y, text, picked)) }
 
     /** Like [question], but the answer may be given later (after the vault unlocks or a save finishes): [decide] calls `done` with the response. */
     private fun questionAsync(
@@ -50,13 +52,14 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         choices: List<Choice>? = null,
         multiple: Boolean = false,
         secret: Boolean = false,
+        date: DateSpec? = null,
         decide: (Boolean, String, List<String>, (PromptDelegate.PromptResponse) -> Unit) -> Unit,
     ): GeckoResult<PromptDelegate.PromptResponse> {
         val result = GeckoResult<PromptDelegate.PromptResponse>()
         var done = false
         val kind = prompt.javaClass.simpleName
         android.util.Log.w("SheerPrompt", "asking: $kind")
-        val shown = Ask(title, message, yes, no, input, choices, multiple, secret = secret) { y, text, picked ->
+        val shown = Ask(title, message, yes, no, input, choices, multiple, secret = secret, date = date) { y, text, picked ->
             if (!done) {
                 done = true
                 if (input != null) browser.view?.requestFocus()
@@ -206,16 +209,11 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         }
     }
 
+    /** A real picker (calendar, month grid, time steppers) in Sheer's own glass dialog, in place of typing the value. */
     override fun onDateTimePrompt(session: GeckoSession, prompt: PromptDelegate.DateTimePrompt): GeckoResult<PromptDelegate.PromptResponse>? {
-        val how = when (prompt.type) {
-            PromptDelegate.DateTimePrompt.Type.DATE -> "Type a date as year-month-day, for example 2026-11-20."
-            PromptDelegate.DateTimePrompt.Type.TIME -> "Type a time as hour:minute, for example 14:30."
-            PromptDelegate.DateTimePrompt.Type.MONTH -> "Type a month as year-month, for example 2026-11."
-            PromptDelegate.DateTimePrompt.Type.WEEK -> "Type a week as year-W and the number, for example 2026-W47."
-            else -> "Type a date and time like 2026-11-20T14:30."
-        }
-        return question(prompt, "Pick a value", how, "OK", "Cancel", input = prompt.defaultValue.orEmpty()) { yes, text, _ ->
-            if (yes && text.isNotBlank()) prompt.confirm(text.trim()) else prompt.dismiss()
+        val spec = DateSpec(prompt.type, prompt.defaultValue, prompt.minValue, prompt.maxValue, prompt.stepValue)
+        return question(prompt, spec.title(), "", "OK", "Cancel", date = spec) { yes, text, _ ->
+            if (yes) prompt.confirm(text) else prompt.dismiss()
         }
     }
 

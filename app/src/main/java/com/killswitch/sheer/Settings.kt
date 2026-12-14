@@ -75,5 +75,14 @@ object Settings {
     /** What to do with a link that belongs to another app: 0 ask first, 1 open it, 2 never. */
     fun linkApps(c: Context) = int(c, "linkapps", 0).coerceIn(0, 2)
 
+    /** Pages follow Android's font size setting. On by default, which is how the engine behaved before this setting existed. */
+    fun autoText(c: Context) = int(c, "autotext", 1) == 1
+
+    /** Page text size in percent when it does not follow Android: 50 to 200. */
+    fun textPercent(c: Context) = int(c, "textpct", 100).coerceIn(50, 200)
+
+    /** The web address new tabs open, or empty for Sheer's own start page. A private tab always opens the start page. */
+    fun homepage(c: Context) = str(c, "home", "")
+
     fun flag(c: Context, k: String, on: Boolean) = setInt(c, k, if (on) 1 else 0)
 }

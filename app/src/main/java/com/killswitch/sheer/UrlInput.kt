@@ -47,6 +47,19 @@ object UrlInput {
     /** Only web addresses may be opened from outside the app (a link tapped in another app). */
     fun isWeb(url: String?): Boolean = url != null && WEB.matches(url.trim())
 
+    /**
+     * A homepage must be a web address. A bare host becomes https (an IP address or localhost becomes http). A search phrase, javascript:,
+     * data: and file: are refused (null), because a homepage that runs code or reads local files would open on every new tab.
+     */
+    fun homepage(input: String): String? {
+        val t = input.trim()
+        if (t.isEmpty() || ' ' in t) return null
+        if (WEB.matches(t)) return t
+        if (LOCAL.matches(t) || IPV4.matches(t)) return "http://$t"
+        if (HOST.matches(t)) return "https://$t"
+        return null
+    }
+
     private fun blank(u: String?): Boolean = u == null || u.isEmpty() || u == "about:blank"
 
     /**

@@ -234,11 +234,13 @@ class Browser(private val app: Context) {
     }
 
     fun newTab(url: String? = null, incognito: Boolean = false, from: BTab? = null): BTab {
-        val t = BTab(nextId++, url.orEmpty(), "", incognito)
+        // No address given: a normal tab opens the homepage when the person chose one, a private tab always the start page.
+        val target = url ?: Settings.homepage(app).takeIf { it.isNotEmpty() && !incognito }
+        val t = BTab(nextId++, target.orEmpty(), "", incognito)
         t.openerId = from?.id ?: -1
         tabs.add(t)
         selectedId = t.id
-        if (url != null) ensure(t)
+        if (target != null) ensure(t)
         scheduleSave()
         return t
     }
@@ -395,6 +397,15 @@ class Browser(private val app: Context) {
         val s = ensure(t)
         if (had) s.loadUri(url)
         scheduleSave()
+    }
+
+    /** Whether the person chose a homepage. The quick menu shows its Home row only then. */
+    fun hasHome(): Boolean = Settings.homepage(app).isNotEmpty()
+
+    /** Loads the chosen homepage into the tab in front. */
+    fun goHome() {
+        val h = Settings.homepage(app)
+        if (h.isNotEmpty()) go(h)
     }
 
     /** A link from another app. */

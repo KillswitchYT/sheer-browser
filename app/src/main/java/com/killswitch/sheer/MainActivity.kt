@@ -157,6 +157,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun open(i: Intent?) {
+        val note = i?.getIntExtra(SiteNotifications.EXTRA, -1) ?: -1
+        if (note >= 0) {
+            SiteNotifications.clicked(note)
+            jump.intValue++ // bring the Browse tab to the front
+            return
+        }
         if (i?.action != Intent.ACTION_VIEW) return
         val url = i.dataString ?: return
         if (!UrlInput.isWeb(url)) return

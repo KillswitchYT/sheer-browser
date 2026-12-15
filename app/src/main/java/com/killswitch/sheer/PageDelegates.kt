@@ -243,8 +243,10 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
 }
 
 /**
- * What a site asks to use: location, camera, microphone. Each is a question each time. Notifications, tracking exceptions, persistent
- * storage, third-party storage access and loud autoplay are refused without asking: Sheer has no push, and a quiet "no" is the private default.
+ * What a site asks to use: location, notifications, camera, microphone. Location and notification answers are kept by the engine for that
+ * site until the person changes them (lock icon in the address bar, or Settings > Site permissions). Camera and microphone answers are only
+ * kept when the person picks "always", and only outside private tabs; Sheer saves them itself. Tracking exceptions, persistent storage,
+ * third-party storage access and loud autoplay are refused without asking.
  */
 class PagePermissions(private val browser: Browser, private val tab: BTab) : PermissionDelegate {
 
@@ -259,21 +261,43 @@ class PagePermissions(private val browser: Browser, private val tab: BTab) : Per
         askAndroid(list) { granted -> if (granted) callback.grant() else callback.reject() }
     }
 
+    /** One question as rows to pick from. The Not now button answers with an empty id. */
+    private fun rows(title: String, message: String, picks: List<Pair<String, String>>, notNow: String, done: (String) -> Unit) {
+        PageAsks.show(
+            Ask(title, message, "OK", notNow, choices = picks.map { Choice(it.first, it.second) }) { yes, _, picked ->
+                done(if (yes && picked.isNotEmpty()) picked[0] else "")
+            },
+        )
+    }
+
     override fun onContentPermissionRequest(session: GeckoSession, perm: PermissionDelegate.ContentPermission): GeckoResult<Int>? {
+        val allow = PermissionDelegate.ContentPermission.VALUE_ALLOW
+        val deny = PermissionDelegate.ContentPermission.VALUE_DENY
+        val later = PermissionDelegate.ContentPermission.VALUE_PROMPT
         return when (perm.permission) {
             PermissionDelegate.PERMISSION_GEOLOCATION -> {
                 val result = GeckoResult<Int>()
-                val site = hostOf(perm.uri)
-                PageAsks.show(
-                    Ask("Location", "$site wants to know where you are.", "Allow", "Block") { yes, _, _ ->
-                        result.complete(if (yes) PermissionDelegate.ContentPermission.VALUE_ALLOW else PermissionDelegate.ContentPermission.VALUE_DENY)
-                    },
-                )
+                rows(
+                    "Location", "${hostOf(perm.uri)} wants to know where you are. Your answer is remembered for this site. You can change it from the lock icon in the address bar.",
+                    listOf("allow" to "Allow", "block" to "Block"), "Not now",
+                ) { id -> result.complete(when (id) { "allow" -> allow; "block" -> deny; else -> later }) }
                 result
             }
-            PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE, PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS ->
-                GeckoResult.fromValue(PermissionDelegate.ContentPermission.VALUE_ALLOW)
-            else -> GeckoResult.fromValue(PermissionDelegate.ContentPermission.VALUE_DENY)
+            PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> {
+                // A private tab never shows notifications: they would put what you browse on the lock screen.
+                if (tab.incognito || perm.privateMode) return GeckoResult.fromValue(deny)
+                val result = GeckoResult<Int>()
+                rows(
+                    "Notifications", "${hostOf(perm.uri)} wants to send you notifications. Sheer has no push service, so they only arrive while Sheer is running. Your answer is remembered for this site.",
+                    listOf("allow" to "Allow", "block" to "Block"), "Not now",
+                ) { id ->
+                    if (id == "allow" && android.os.Build.VERSION.SDK_INT >= 33) browser.askAndroid?.invoke(listOf(android.Manifest.permission.POST_NOTIFICATIONS)) { }
+                    result.complete(when (id) { "allow" -> allow; "block" -> deny; else -> later })
+                }
+                result
+            }
+            PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE, PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> GeckoResult.fromValue(allow)
+            else -> GeckoResult.fromValue(deny)
         }
     }
 
@@ -295,10 +319,39 @@ class PagePermissions(private val browser: Browser, private val tab: BTab) : Per
                 return
             }
         }
-        PageAsks.show(
-            Ask("Use your $what?", "${hostOf(uri)} wants to use your $what.", "Allow", "Block") { yes, _, _ ->
-                if (yes) callback.grant(v, a) else callback.reject()
-            },
-        )
+        val ctx = browser.appContext
+        // Answers are saved per site, and never from a private tab.
+        val origin = if (tab.incognito) null else SiteRules.originOf(uri)
+        if (origin != null) {
+            val saved = listOfNotNull(
+                if (v != null) SitePerms.get(ctx, origin, SitePerms.CAMERA) else null,
+                if (a != null) SitePerms.get(ctx, origin, SitePerms.MICROPHONE) else null,
+            )
+            if (saved.any { it == SiteRules.BLOCK }) { callback.reject(); return }
+            if (saved.isNotEmpty() && saved.all { it == SiteRules.ALLOW }) { callback.grant(v, a); return }
+        }
+        fun remember(state: Int) {
+            if (origin == null) return
+            if (v != null) SitePerms.set(ctx, origin, SitePerms.CAMERA, state)
+            if (a != null) SitePerms.set(ctx, origin, SitePerms.MICROPHONE, state)
+        }
+        val message = "${hostOf(uri)} wants to use your $what."
+        if (origin == null) {
+            PageAsks.show(
+                Ask("Use your $what?", message, "Allow", "Block") { yes, _, _ -> if (yes) callback.grant(v, a) else callback.reject() },
+            )
+        } else {
+            rows(
+                "Use your $what?", "$message \"Always\" is remembered for this site and can be changed from the lock icon in the address bar.",
+                listOf("once" to "Allow this time", "always" to "Always allow on this site", "never" to "Never allow on this site"), "Not now",
+            ) { id ->
+                when (id) {
+                    "once" -> callback.grant(v, a)
+                    "always" -> { remember(SiteRules.ALLOW); callback.grant(v, a) }
+                    "never" -> { remember(SiteRules.BLOCK); callback.reject() }
+                    else -> callback.reject()
+                }
+            }
+        }
     }
 }

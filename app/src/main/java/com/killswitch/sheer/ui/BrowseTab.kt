@@ -355,11 +355,13 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                             Spacer(Modifier.size(8.dp))
                         }
                         if (host.isNotEmpty()) {
-                            Icon(
-                                if (tab?.secure == true) Ic.Lock else Ic.Alert,
-                                if (tab?.secure == true) Aura.Muted else Aura.Rose, Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.size(8.dp))
+                            // The lock opens the site panel (tracking protection and permissions for this site). Its own tap target, so the pill's tap does not edit.
+                            Box(Modifier.pressable { UiPrefs.sitePanel = true }.padding(end = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                                Icon(
+                                    if (tab?.secure == true) Ic.Lock else Ic.Alert,
+                                    if (tab?.secure == true) Aura.Muted else Aura.Rose, Modifier.size(16.dp),
+                                )
+                            }
                         } else {
                             Icon(Ic.Search, Aura.Muted, Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))

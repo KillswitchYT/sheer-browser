@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +63,10 @@ import com.killswitch.sheer.Gecko
 import com.killswitch.sheer.Bitwarden
 import com.killswitch.sheer.Importer
 import com.killswitch.sheer.Settings
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate
+import com.killswitch.sheer.SiteRules
+import com.killswitch.sheer.SitePerms
+import com.killswitch.sheer.SiteControl
 import com.killswitch.sheer.UrlInput
 import com.killswitch.sheer.Updater
 import com.killswitch.sheer.glass.LiquidPanel
@@ -253,6 +258,7 @@ private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
     PRIVACY("Browsing preferences", Ic.Shield, "How private or how convenient browsing is. Applied to every page, right away."),
     SEARCH("Search", Ic.Search, "What the address bar uses for anything that is not a web address."),
     BROWSING("Pages and links", Ic.World, "Page gestures, video, and links that belong to other apps."),
+    SITES("Site permissions", Ic.Check, "What sites may use, the answers Sheer saved for them, and tracking exceptions. Each can be undone."),
     DOWNLOADS("Downloads", Ic.Download, "Files a page sends you land in the Downloads folder."),
     IMPORT("Import from Firefox", Ic.File, "Firefox for Android has no export, so these take files made on a PC."),
     CLEAR("Clear browsing data", Ic.Trash, "History is in the History tab. Cookies can be removed here but not listed."),
@@ -794,6 +800,7 @@ private fun summaryOf(page: SetPage): String {
             else "On this phone, ${LocalLogins.count()} logins"
         SetPage.PRIVACY -> when (Privacy.mode) { Privacy.PRIVATE -> "Private"; Privacy.CONVENIENT -> "Convenient"; else -> "Advanced" }
         SetPage.SEARCH -> UrlInput.ENGINES.getOrNull(Settings.engine(ctx))?.name ?: "Search engine"
+        SetPage.SITES -> "Location, camera, microphone, notifications"
         SetPage.BROWSING -> when (Settings.linkApps(ctx)) { 0 -> "Ask before opening other apps"; 1 -> "Open other apps"; else -> "Never open other apps" }
         SetPage.DOWNLOADS -> if (Settings.askDownload(ctx)) "Asks first" else "Saves at once"
         SetPage.IMPORT -> "Bookmarks, history, passwords"
@@ -846,6 +853,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.PRIVACY -> PrivacyPage(seen)
                         SetPage.SEARCH -> SearchPage(seen)
                         SetPage.BROWSING -> BrowsingPage(seen)
+                        SetPage.SITES -> SitesPage(seen)
                         SetPage.DOWNLOADS -> DownloadsPage(seen)
                         SetPage.IMPORT -> Group(0, seen, "import", null) { ImportRows(browser) }
                         SetPage.CLEAR -> ClearPage(browser, seen)
@@ -854,6 +862,89 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.ABOUT -> AboutPage(seen, onNotice)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Every saved answer the engine holds for a site (location, notifications, tracking exceptions) and the camera and microphone answers Sheer holds, each with a way to undo it. */
+@Composable
+private fun SitesPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var list by remember { mutableStateOf<List<PermissionDelegate.ContentPermission>?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var version by remember { mutableIntStateOf(0) }
+    var mineVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(version) {
+        SiteControl.readAll(ctx) { all ->
+            list = all?.filter { SiteControl.listed(it) }?.sortedBy { SiteRules.label(SiteRules.originOf(it.uri) ?: it.uri) }
+            loaded = true
+        }
+    }
+    val mine = remember(mineVersion) { SitePerms.all(ctx) }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "sites", "Saved by the engine") {
+            val rows = list
+            if (!loaded) {
+                SiteLine("Looking", "", null)
+            } else if (rows == null) {
+                SiteLine("Could not read them", "The engine did not answer. Close this page and open it again.", null)
+            } else if (rows.isEmpty()) {
+                SiteLine("Nothing saved", "Every site asks each time and every site has tracking protection on.", null)
+            } else {
+                rows.forEachIndexed { i, p ->
+                    val host = SiteRules.label(SiteRules.originOf(p.uri) ?: p.uri)
+                    val allowed = p.value == PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    val what = when (p.permission) {
+                        PermissionDelegate.PERMISSION_TRACKING -> "Tracking protection is off"
+                        PermissionDelegate.PERMISSION_GEOLOCATION -> "Location: " + if (allowed) "allowed" else "blocked"
+                        else -> "Notifications: " + if (allowed) "allowed" else "blocked"
+                    }
+                    SiteLine(host, what, if (i == 0) null else true) { SiteControl.reset(ctx, p); list = rows - p; version++ }
+                }
+            }
+        }
+        Group(1, seen, "sites", "Camera and microphone, saved by Sheer") {
+            if (mine.isEmpty()) {
+                SiteLine("Nothing saved", "Sites ask each time. Pick \"Always\" in the question to save one.", null)
+            } else {
+                mine.forEachIndexed { i, (origin, kind, state) ->
+                    SiteLine(SiteRules.label(origin), (if (kind == SitePerms.CAMERA) "Camera: " else "Microphone: ") + SiteRules.stateName(state).lowercase(), if (i == 0) null else true) {
+                        SitePerms.set(ctx, origin, kind, SiteRules.ASK); mineVersion++
+                    }
+                }
+            }
+        }
+        Group(2, seen, "sites", null) {
+            ClearRow("Let blocked sites ask about notifications again", "Until this version Sheer refused every notification request without asking, and the engine remembered each refusal.", true) {
+                list?.filter { it.permission == PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION && it.value == PermissionDelegate.ContentPermission.VALUE_DENY }
+                    ?.forEach { SiteControl.reset(ctx, it) }
+                version++
+            }
+            ClearRow("Forget every saved answer", "Location, notifications, camera, microphone and tracking exceptions all go back to asking.", false) {
+                list?.forEach { SiteControl.reset(ctx, it) }
+                SitePerms.clearAll(ctx)
+                mineVersion++
+                version++
+            }
+        }
+    }
+}
+
+/** One saved answer: the site, what it may do, and a Reset on the right when there is something to undo. */
+@Composable
+private fun SiteLine(title: String, sub: String, hairline: Boolean?, reset: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (hairline == true) Modifier.topHairline() else Modifier).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(title, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) BasicText(sub, style = ts(13f, Aura.Muted))
+        }
+        if (reset != null) {
+            Box(Modifier.pressable { reset() }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                BasicText("Reset", style = ts(14f, Aura.AccentText, FontWeight.Bold))
             }
         }
     }

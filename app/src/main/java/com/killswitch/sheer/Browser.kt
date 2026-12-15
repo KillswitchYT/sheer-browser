@@ -399,6 +399,9 @@ class Browser(private val app: Context) {
         scheduleSave()
     }
 
+    /** The application context, for the parts that answer to the engine (permission questions) and need to read saved settings. */
+    val appContext: Context get() = app
+
     /** Whether the person chose a homepage. The quick menu shows its Home row only then. */
     fun hasHome(): Boolean = Settings.homepage(app).isNotEmpty()
 

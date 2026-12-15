@@ -60,6 +60,9 @@ object UiPrefs {
     /** The quick menu (hold the address bar) is open. */
     var quickMenu by mutableStateOf(false)
 
+    /** The site panel (tap the lock icon in the address bar) is open. */
+    var sitePanel by mutableStateOf(false)
+
     /** A full-screen page over the app: 0 History, 1 Bookmarks, 2 Extensions, or null for none. */
     var library by mutableStateOf<Int?>(null)
 

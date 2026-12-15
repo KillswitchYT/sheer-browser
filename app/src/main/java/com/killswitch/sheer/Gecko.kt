@@ -42,7 +42,7 @@ object Gecko {
             .automaticFontSizeAdjustment(Settings.autoText(app))
         // A chosen size only matters when the page text does not follow Android.
         if (!Settings.autoText(app)) settings.fontSizeFactor(Settings.textPercent(app) / 100f)
-        return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage }
+        return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage; it.webNotificationDelegate = SiteNotifications.attach(app) }
     }
 
     private fun httpsLevel(c: Context) = if (Settings.httpsOnly(c)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL

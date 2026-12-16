@@ -60,6 +60,9 @@ object UiPrefs {
     /** The quick menu (hold the address bar) is open. */
     var quickMenu by mutableStateOf(false)
 
+    /** Set above 0 from outside the Browse tab (the Home screen widget) to start typing in the address bar. The Browse tab takes it and sets it back to 0. */
+    var editRequest by mutableIntStateOf(0)
+
     /** The site panel (tap the lock icon in the address bar) is open. */
     var sitePanel by mutableStateOf(false)
 

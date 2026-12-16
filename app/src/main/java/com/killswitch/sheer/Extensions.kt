@@ -183,6 +183,54 @@ object Extensions {
     }
 
     /** Adds an extension from an address (Mozilla's add-on site). The engine asks first what it may do: [installPrompts]. */
+    /**
+     * Looks for a newer version of every extension the person added (the one that comes with Sheer is skipped). A new version that asks for more
+     * permissions first goes through the update question, so nothing gains new rights without a yes. Only runs when the person asks.
+     */
+    fun checkUpdates() {
+        val b = browser ?: return
+        val mine = list.filter { !it.isBuiltIn }
+        if (mine.isEmpty()) {
+            b.toast("No extensions of yours to update")
+            return
+        }
+        b.toast("Looking for updates")
+        var left = mine.size
+        var updated = 0
+        var failed = 0
+        fun oneDone() {
+            left--
+            if (left == 0) {
+                b.toast(if (failed == mine.size) "Could not check for updates" else if (updated == 0) "Everything is up to date" else "$updated updated")
+                refresh()
+            }
+        }
+        mine.forEach { ext ->
+            try {
+                controller.update(ext).then(
+                    object : GeckoResult.OnValueListener<WebExtension, Void> {
+                        override fun onValue(value: WebExtension?): GeckoResult<Void>? {
+                            if (value != null) updated++
+                            oneDone()
+                            return null
+                        }
+                    },
+                    object : GeckoResult.OnExceptionListener<Void> {
+                        override fun onException(exception: Throwable): GeckoResult<Void>? {
+                            Log.w("SheerExt", "update check failed", exception)
+                            failed++
+                            oneDone()
+                            return null
+                        }
+                    },
+                )
+            } catch (e: Throwable) {
+                failed++
+                oneDone()
+            }
+        }
+    }
+
     fun install(url: String) {
         val b = browser ?: return
         b.toast("Getting it from Mozilla")

@@ -319,6 +319,11 @@ class PagePermissions(private val browser: Browser, private val tab: BTab) : Per
                 return
             }
         }
+        // Sheer's own QR scanner page: the person just pressed Scan, so the camera is given without a second question.
+        if (v != null && a == null && Media.baseUrl.isNotEmpty() && uri.startsWith(Media.baseUrl)) {
+            callback.grant(v, null)
+            return
+        }
         val ctx = browser.appContext
         // Answers are saved per site, and never from a private tab.
         val origin = if (tab.incognito) null else SiteRules.originOf(uri)

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan a QR code</title>
+<link rel="stylesheet" href="reader.css">
+<style>
+  html, body { height: 100%; }
+  body { padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-size: 17px; text-align: center; }
+  #frame { position: relative; width: min(88vw, 420px); aspect-ratio: 1; border-radius: 28px; overflow: hidden; background: #000; border: 2px solid var(--accent); }
+  video { width: 100%; height: 100%; object-fit: cover; }
+  #msg { color: var(--muted); max-width: 22rem; padding: 0 20px; }
+  #result { width: min(92vw, 28rem); padding: 0 16px; animation: rise .3s ease both; }
+  #text { font-weight: 800; word-break: break-all; padding: 14px; border-radius: 18px; background: var(--line); margin-bottom: 12px; text-align: left; }
+  #actions { display: flex; gap: 8px; }
+  .btn { background: var(--line); }
+  .btn.main { background: var(--accent); color: var(--bg); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="frame"><video id="v" playsinline muted></video></div>
+<canvas id="c" hidden></canvas>
+<div id="msg">Point the camera at a QR code.</div>
+<div id="result" hidden>
+  <div id="text"></div>
+  <div id="actions">
+    <button class="btn main" id="open">Open</button>
+    <button class="btn" id="copy">Copy</button>
+    <button class="btn" id="again">Scan again</button>
+  </div>
+</div>
+<script src="jsQR.js"></script>
+<script src="scan.js"></script>
+</body>
+</html>

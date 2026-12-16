@@ -37,6 +37,12 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     /** The tab whose link opened this one (-1 when the person opened it themselves). Back with nothing left to go back to closes this tab and returns there. */
     var openerId = -1
 
+    /** The tab group this tab belongs to (0 for none). Private tabs are never grouped. */
+    var group by mutableIntStateOf(0)
+
+    /** When this tab was last in front, in milliseconds. A tab nobody opened for two weeks is listed as inactive. */
+    var lastUsed = System.currentTimeMillis()
+
     /** Asking sites for their computer version of the page. */
     var desktop by mutableStateOf(false)
 
@@ -67,9 +73,16 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     val media = mutableStateListOf<MediaItem>()
 }
 
+/** A named group of tabs, with a colour picked by its number. [collapsed] only hides its tabs in the list. */
+class TabGroup(val id: Int, name: String) {
+    var name by mutableStateOf(name)
+    var collapsed by mutableStateOf(false)
+}
+
 /** All open tabs and the one being shown. Lives as long as the process, so the pages survive the screen being rebuilt. */
 class Browser(private val app: Context) {
     val tabs = mutableStateListOf<BTab>()
+    val groups = mutableStateListOf<TabGroup>()
     var selectedId by mutableIntStateOf(-1)
     private var nextId = 1
 
@@ -123,6 +136,9 @@ class Browser(private val app: Context) {
     /** Set by the activity: asks Android for runtime permissions (camera, microphone, location) and says whether they were all given. */
     var askAndroid: ((List<String>, (Boolean) -> Unit) -> Unit)? = null
 
+    /** Set by the activity: gives a finished PDF file and its name to Android's print dialog (which can also save it as a PDF). */
+    var printer: ((java.io.File, String) -> Unit)? = null
+
     /** Opens Android's folder picker (it is how a USB drive is reached). Calls back with the folder, or null when nothing was picked. */
     var folderPicker: (((Uri?) -> Unit) -> Unit)? = null
 
@@ -139,14 +155,25 @@ class Browser(private val app: Context) {
     }
 
     private fun restore() {
+        java.io.File(app.cacheDir, "print").deleteRecursively() // a PDF made for printing is not kept past the next start
         try {
             val raw = Settings.str(app, "tabs")
             if (raw.isNotEmpty()) {
                 val o = JSONObject(raw)
                 val a = o.getJSONArray("t")
+                val gr = o.optJSONArray("gr")
+                if (gr != null) {
+                    for (i in 0 until gr.length()) {
+                        val g = gr.getJSONObject(i)
+                        val id = g.optInt("i", 0)
+                        if (id > 0 && groups.none { it.id == id }) groups.add(TabGroup(id, TabOrg.cleanName(g.optString("n")) ?: "Group $id").also { it.collapsed = g.optBoolean("c", false) })
+                    }
+                }
                 for (i in 0 until a.length()) {
                     val t = a.getJSONObject(i)
                     val bt = BTab(nextId++, t.optString("u"), t.optString("n"))
+                    bt.group = t.optInt("g", 0).takeIf { id -> groups.any { it.id == id } } ?: 0
+                    bt.lastUsed = t.optLong("l", System.currentTimeMillis())
                     val k = t.optString("k").filter { it.isLetterOrDigit() }.take(16)
                     if (k.isNotEmpty()) bt.key = k
                     if (UrlInput.isWeb(bt.url)) bt.good = bt.url
@@ -175,10 +202,14 @@ class Browser(private val app: Context) {
     /** Written a moment after every change, and when the app goes to the background. Only the address and title of each tab. */
     fun save() {
         val keep = tabs.filter { !it.incognito } // private tabs are never written down
+        current?.lastUsed = System.currentTimeMillis()
+        pruneGroups()
         val a = JSONArray()
-        keep.forEach { a.put(JSONObject().put("u", UrlInput.keepAddress(it.url, it.good)).put("n", it.title).put("k", it.key)) }
+        keep.forEach { a.put(JSONObject().put("u", UrlInput.keepAddress(it.url, it.good)).put("n", it.title).put("k", it.key).put("g", it.group).put("l", it.lastUsed)) }
+        val gr = JSONArray()
+        groups.forEach { gr.put(JSONObject().put("i", it.id).put("n", it.name).put("c", it.collapsed)) }
         val s = keep.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-        val json = JSONObject().put("t", a).put("s", s).toString()
+        val json = JSONObject().put("t", a).put("s", s).put("gr", gr).toString()
         if (json != lastSaved) {
             lastSaved = json
             Settings.setStr(app, "tabs", json)
@@ -238,6 +269,7 @@ class Browser(private val app: Context) {
         val target = url ?: Settings.homepage(app).takeIf { it.isNotEmpty() && !incognito }
         val t = BTab(nextId++, target.orEmpty(), "", incognito)
         t.openerId = from?.id ?: -1
+        if (!incognito && from != null && !from.incognito) t.group = from.group // a link opened from a grouped tab joins its group
         tabs.add(t)
         selectedId = t.id
         if (target != null) ensure(t)
@@ -303,6 +335,7 @@ class Browser(private val app: Context) {
         if (com.killswitch.sheer.ui.UiPrefs.fullscreen) current?.session?.exitFullScreen()
         val before = current?.session
         selectedId = id
+        current?.lastUsed = System.currentTimeMillis()
         showCurrent()
         tellExtensions(before, current?.session)
         scheduleSave()
@@ -312,6 +345,56 @@ class Browser(private val app: Context) {
     private fun showCurrent() {
         val t = current ?: return
         if (t.session == null && t.url.isNotEmpty() && !t.crashed) ensure(t)
+    }
+
+    /** Makes a new, empty group. A name of null gives "Group 1", "Group 2"... */
+    fun newGroup(name: String?): TabGroup {
+        val g = TabGroup(TabOrg.nextGroupId(groups.map { it.id }), name ?: TabOrg.defaultName(groups.map { it.name }))
+        groups.add(g)
+        scheduleSave()
+        return g
+    }
+
+    /** Puts a tab in a group (0 takes it out). A private tab stays out of every group. */
+    fun setGroup(tabId: Int, groupId: Int) {
+        val t = tabs.firstOrNull { it.id == tabId } ?: return
+        if (t.incognito || (groupId != 0 && groups.none { it.id == groupId })) return
+        t.group = groupId
+        pruneGroups()
+        scheduleSave()
+    }
+
+    fun renameGroup(id: Int, name: String) {
+        groups.firstOrNull { it.id == id }?.name = TabOrg.cleanName(name) ?: return
+        scheduleSave()
+    }
+
+    /** The group goes away and its tabs stay open. */
+    fun ungroup(id: Int) {
+        tabs.filter { it.group == id }.forEach { it.group = 0 }
+        groups.removeAll { it.id == id }
+        scheduleSave()
+    }
+
+    /** Closes every tab in the group. */
+    fun closeGroup(id: Int) {
+        tabs.filter { it.group == id }.map { it.id }.forEach { close(it) }
+        groups.removeAll { it.id == id }
+        scheduleSave()
+    }
+
+    /** Groups with no tab left are dropped. */
+    private fun pruneGroups() {
+        groups.removeAll { g -> tabs.none { it.group == g.id } }
+    }
+
+    /** Whether the tab has not been in front for two weeks (and is not in front now). */
+    fun isInactive(t: BTab, now: Long): Boolean = TabOrg.isInactive(t.lastUsed, now, t.id == selectedId, t.incognito)
+
+    /** Closes every inactive tab. */
+    fun closeInactive() {
+        val now = System.currentTimeMillis()
+        tabs.filter { isInactive(it, now) }.map { it.id }.forEach { close(it) }
     }
 
     fun close(id: Int) {
@@ -399,8 +482,76 @@ class Browser(private val app: Context) {
         scheduleSave()
     }
 
+    /** Opens one of the built-in extension's pages in a new tab. Back from it returns to the tab it came from. */
+    fun openToolPage(path: String) {
+        val u = Media.pageUrl(path)
+        if (u == null) {
+            toast("Not ready yet. Try again in a moment.")
+            return
+        }
+        newTab(u, false, current)
+    }
+
+    /** The page in front as an article without the page around it. Not for private tabs: the reader would fetch the address outside them. */
+    fun readerView(save: Boolean = false) {
+        val t = current ?: return
+        val page = t.good.ifEmpty { t.url }
+        if (t.incognito) { toast("Reader view is not available in private tabs"); return }
+        if (!UrlInput.isWeb(page)) { toast("Open a web page first"); return }
+        openToolPage("reader.html?url=" + android.net.Uri.encode(page) + if (save) "&save=1" else "")
+    }
+
     /** The application context, for the parts that answer to the engine (permission questions) and need to read saved settings. */
     val appContext: Context get() = app
+
+    /**
+     * Makes a PDF of the page with the engine, then opens Android's print dialog with it (print, or save as a PDF file). The PDF is copied on a
+     * worker thread that catches everything, and the cache folder only ever holds the last one.
+     */
+    fun printPage(tab: BTab? = current) {
+        val t = tab ?: return
+        val s = t.session
+        if (s == null || t.url.isEmpty()) {
+            toast("Open a page first")
+            return
+        }
+        toast("Preparing the page")
+        try {
+            s.saveAsPdf().accept(
+                { stream ->
+                    if (stream == null) {
+                        toast("This page could not be made into a PDF")
+                    } else {
+                        Thread {
+                            try {
+                                val dir = java.io.File(app.cacheDir, "print")
+                                dir.mkdirs()
+                                dir.listFiles()?.forEach { it.delete() }
+                                val name = t.title.ifBlank { UrlInput.host(t.url) }.replace(Regex("[^A-Za-z0-9 _.-]"), "").trim().take(60).ifBlank { "page" }
+                                val file = java.io.File(dir, "$name.pdf")
+                                stream.use { input ->
+                                    file.outputStream().use { out ->
+                                        val buf = ByteArray(16384)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            out.write(buf, 0, n)
+                                        }
+                                    }
+                                }
+                                main.post { val p = printer; if (p != null) p(file, name) else toast("Printing is not available") }
+                            } catch (e: Throwable) {
+                                toast("Could not write the PDF")
+                            }
+                        }.start()
+                    }
+                },
+                { _ -> toast("This page could not be made into a PDF") },
+            )
+        } catch (e: Throwable) {
+            toast("This page could not be made into a PDF")
+        }
+    }
 
     /** Whether the person chose a homepage. The quick menu shows its Home row only then. */
     fun hasHome(): Boolean = Settings.homepage(app).isNotEmpty()
@@ -465,6 +616,10 @@ class Browser(private val app: Context) {
     private fun attach(t: BTab, s: GeckoSession) {
         s.promptDelegate = PagePrompts(app, this, t)
         s.permissionDelegate = PagePermissions(this, t)
+        s.printDelegate = object : GeckoSession.PrintDelegate {
+            // The page itself asked to print (window.print()): it gets the same PDF and print dialog as the menu entry.
+            override fun onPrint(session: GeckoSession) { main.post { printPage(t) } }
+        }
         s.mediaSessionDelegate = SheerMedia(t)
         s.translationsSessionDelegate = Translate.delegate(t)
         // Tells the glass bars that the page is moving, so they can go easy on the GPU until it rests.

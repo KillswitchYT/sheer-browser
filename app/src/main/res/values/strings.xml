@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Search or type an address and Sheer opens ready to go.</string>
+    <string name="widget_hint">Search or type an address</string>
+    <string name="widget_private">New private tab</string>
+</resources>

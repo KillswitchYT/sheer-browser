@@ -78,6 +78,13 @@ class MainActivity : ComponentActivity() {
             pickCb = { uris -> cb(uris.firstOrNull()) }
             try { pickLauncher.launch(i) } catch (e: Exception) { pickCb = null; cb(null) }
         }
+        browser.printer = { file, name ->
+            try {
+                (getSystemService(PRINT_SERVICE) as android.print.PrintManager).print(name, PdfPrint(file, name), null)
+            } catch (e: Throwable) {
+                browser.toast("Printing is not available")
+            }
+        }
         browser.askAndroid = { perms, cb ->
             val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isEmpty()) cb(true) else { permCb = cb; permLauncher.launch(missing.toTypedArray()) }
@@ -157,6 +164,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun open(i: Intent?) {
+        val act = i?.action
+        if (act == SearchWidget.ACTION_SEARCH || act == SearchWidget.ACTION_PRIVATE) {
+            // From the Home screen widget: the Browse tab with the address bar ready to type in.
+            if (act == SearchWidget.ACTION_PRIVATE) browser.newTab(incognito = true)
+            com.killswitch.sheer.ui.UiPrefs.editRequest = 1
+            jump.intValue++
+            return
+        }
         val note = i?.getIntExtra(SiteNotifications.EXTRA, -1) ?: -1
         if (note >= 0) {
             SiteNotifications.clicked(note)
@@ -207,6 +222,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Bitwarden.appLeft(this)
+        PrivateLock.lockNow(this)
         browser.foreground = false
         FrameMeter.detach()
         browser.save()

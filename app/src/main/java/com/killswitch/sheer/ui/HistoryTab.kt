@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.killswitch.sheer.Bookmarks
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.History
+import com.killswitch.sheer.TabOrg
 import com.killswitch.sheer.UrlInput
 import com.killswitch.sheer.glass.LiquidField
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +77,18 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
     var showMarks by remember { mutableStateOf(startOnMarks) }
     var marks by remember { mutableStateOf<List<Bookmarks.Mark>?>(null) }
     val marksVersion = Bookmarks.version
-    LaunchedEffect(query, marksVersion, showMarks) { if (showMarks) marks = withContext(Dispatchers.IO) { Bookmarks.query(ctx, query.trim(), 400) } }
+    var folder by remember { mutableIntStateOf(0) } // 0 is the top level, else the folder being looked into
+    var folders by remember { mutableStateOf<List<Bookmarks.Folder>>(emptyList()) }
+    LaunchedEffect(query, marksVersion, showMarks, folder) {
+        if (showMarks) {
+            val q = query.trim()
+            // A search looks through every folder; with nothing typed the list shows one folder at a time.
+            val got = withContext(Dispatchers.IO) { Pair(Bookmarks.query(ctx, q, 400, if (q.isEmpty()) folder else -1), Bookmarks.folders(ctx)) }
+            marks = got.first
+            folders = got.second
+            if (folder != 0 && folders.none { it.id == folder }) folder = 0 // the folder was deleted
+        }
+    }
 
     LaunchedEffect(query, version) { rows = withContext(Dispatchers.IO) { History.query(ctx, query.trim(), 400) } }
     LaunchedEffect(confirm) { if (confirm) { delay(4000); confirm = false } }
@@ -108,14 +121,50 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
                         Box(Modifier.pressable { query = "" }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp)) { Icon(Ic.Close, Aura.Muted, Modifier.size(18.dp)) }
                     }
                 }
+                if (showMarks && query.isBlank()) {
+                    if (folder == 0) {
+                        Row(Modifier.pressable { askFolder(ctx, null) }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Ic.Plus, Aura.AccentText, Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            BasicText("New folder", style = ts(15f, Aura.AccentText, FontWeight.Bold))
+                        }
+                    } else {
+                        Row(Modifier.pressable { folder = 0 }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Ic.Back, Aura.AccentText, Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            BasicText("All bookmarks", style = ts(15f, Aura.AccentText, FontWeight.Bold), maxLines = 1)
+                            Spacer(Modifier.size(8.dp))
+                            BasicText(folders.firstOrNull { it.id == folder }?.name.orEmpty(), style = ts(15f, Aura.Muted, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
             }
         }
 
         if (showMarks) {
             val m = marks
+            if (query.isBlank() && folder == 0) {
+                items(folders, key = { "folder-${it.id}" }) { f ->
+                    Row(Modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).pressable { folder = f.id }.padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Ic.File, Aura.AccentText, Modifier.size(20.dp))
+                            Spacer(Modifier.size(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                BasicText(f.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                BasicText(if (f.count == 1) "1 bookmark" else "${f.count} bookmarks", style = ts(13f, Aura.Muted))
+                            }
+                        }
+                        Box(Modifier.pressable { folderMenu(ctx, f) }.padding(14.dp)) { Icon(Ic.More, Aura.Muted, Modifier.size(18.dp)) }
+                    }
+                }
+            }
             when {
                 m == null -> item { Spacer(Modifier.height(40.dp)) }
+                m.isEmpty() && query.isBlank() && folder != 0 -> item {
+                    BasicText("This folder is empty. Press the ... on a bookmark to move it here.", Modifier.padding(horizontal = 4.dp, vertical = 16.dp), style = ts(15f, Aura.Muted))
+                }
+                m.isEmpty() && query.isBlank() && folders.isNotEmpty() -> {}
                 m.isEmpty() && query.isBlank() -> item {
                     EmptyState(Ic.Star, "No bookmarks yet", "Hold the address bar on a page and choose Bookmark page.", "Open a page", onOpen)
                 }
@@ -129,6 +178,7 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
                             )
                             BasicText(UrlInput.host(b.url), style = ts(13f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Box(Modifier.pressable { markMenu(ctx, b, folders) }.padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp)) { Icon(Ic.More, Aura.Muted, Modifier.size(18.dp)) }
                         Box(Modifier.pressable { Bookmarks.remove(ctx, b.url) }.padding(14.dp)) { Icon(Ic.Close, Aura.Muted, Modifier.size(18.dp)) }
                     }
                 }
@@ -179,4 +229,48 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
         }
         }
     }
+}
+
+/** The ... on a bookmark: move it into a folder or back to the top level, or remove it. */
+private fun markMenu(ctx: android.content.Context, b: Bookmarks.Mark, folders: List<Bookmarks.Folder>) {
+    val rows = ArrayList<Choice>()
+    folders.filter { it.id != b.folder }.forEach { rows.add(Choice("to:${it.id}", "Move to ${it.name}")) }
+    if (b.folder != 0) rows.add(Choice("top", "Move out of its folder"))
+    rows.add(Choice("remove", "Remove bookmark"))
+    PageAsks.show(
+        Ask(b.title.ifEmpty { UrlInput.host(b.url) }, if (folders.isEmpty()) "Make a folder with New folder to sort bookmarks." else "", "OK", "Cancel", choices = rows) { yes, _, picked ->
+            val id = if (yes && picked.isNotEmpty()) picked[0] else ""
+            when {
+                id.startsWith("to:") -> Bookmarks.move(ctx, b.url, id.substring(3).toIntOrNull() ?: 0)
+                id == "top" -> Bookmarks.move(ctx, b.url, 0)
+                id == "remove" -> Bookmarks.remove(ctx, b.url)
+                else -> {}
+            }
+        },
+    )
+}
+
+private fun folderMenu(ctx: android.content.Context, f: Bookmarks.Folder) {
+    PageAsks.show(
+        Ask(f.name, "", "OK", "Cancel", choices = listOf(Choice("rename", "Rename"), Choice("delete", "Delete folder, keep its bookmarks"))) { yes, _, picked ->
+            val id = if (yes && picked.isNotEmpty()) picked[0] else ""
+            when (id) {
+                "rename" -> askFolder(ctx, f)
+                "delete" -> Bookmarks.removeFolder(ctx, f.id)
+                else -> {}
+            }
+        },
+    )
+}
+
+/** Asks for a folder name: a new folder when [f] is null, else a rename. */
+private fun askFolder(ctx: android.content.Context, f: Bookmarks.Folder?) {
+    PageAsks.show(
+        Ask(if (f == null) "New folder" else "Rename folder", "Name this folder.", "Save", "Cancel", input = f?.name.orEmpty()) { yes, text, _ ->
+            val name = TabOrg.cleanName(text)
+            if (yes && name != null) {
+                if (f == null) Bookmarks.addFolder(ctx, name) else Bookmarks.renameFolder(ctx, f.id, name)
+            }
+        },
+    )
 }

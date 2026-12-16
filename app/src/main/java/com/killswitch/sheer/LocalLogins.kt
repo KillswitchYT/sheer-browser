@@ -165,6 +165,31 @@ object LocalLogins {
         return msg
     }
 
+    /** A copy of every login, for the screen and for export. */
+    fun all(): List<Item> = synchronized(lock) { items.map { Item(it.id, it.origin, it.username, it.password, it.created, it.used) } }
+
+    /** A copy of one login, or null when it is gone. */
+    fun get(id: String): Item? = synchronized(lock) { items.firstOrNull { it.id == id }?.let { Item(it.id, it.origin, it.username, it.password, it.created, it.used) } }
+
+    /** Changes one login. A field left null stays as it is. The address must be a web address. False when nothing was changed. */
+    fun update(id: String, origin: String? = null, username: String? = null, password: String? = null): Boolean {
+        val changed = synchronized(lock) {
+            val have = items.firstOrNull { it.id == id } ?: return false
+            if (origin != null) {
+                if (BwVault.hostOf(origin) == null) return false
+                have.origin = origin
+            }
+            if (username != null) have.username = username
+            if (password != null) {
+                if (password.isEmpty()) return false
+                have.password = password
+            }
+            true
+        }
+        if (changed) persist()
+        return changed
+    }
+
     fun delete(id: String) { synchronized(lock) { items.removeAll { it.id == id } }; persist() }
 
     fun clear() { synchronized(lock) { items.clear() }; persist() }

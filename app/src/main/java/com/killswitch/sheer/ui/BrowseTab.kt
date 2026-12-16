@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.killswitch.sheer.dropPerFrameSurfaceReport
 import com.killswitch.sheer.BTab
+import com.killswitch.sheer.PrivateLock
 import com.killswitch.sheer.Browser
 import com.killswitch.sheer.UrlInput
 import androidx.compose.animation.core.Animatable
@@ -182,6 +183,13 @@ fun BrowseTab(browser: Browser, active: Boolean) {
         onDispose { if (secure) activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
     LaunchedEffect(browser.selectedId) { editing = false; finding = false }
+    // The Home screen widget asks for the address bar to be ready to type in; it is taken here so it fires once.
+    LaunchedEffect(UiPrefs.editRequest, browser.selectedId) {
+        if (UiPrefs.editRequest > 0) {
+            UiPrefs.editRequest = 0
+            startEdit()
+        }
+    }
     LaunchedEffect(tab?.id, tab?.session, tab?.crashed) {
         if (tab != null && tab.session == null && tab.url.isNotEmpty() && !tab.crashed) browser.ensure(tab)
     }
@@ -263,6 +271,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                     tab.crashed -> Box(Modifier.fillMaxSize().padding(top = contentTop).padding(horizontal = 16.dp)) {
                         EmptyState(Ic.Alert, "This page crashed", "The engine stopped on this tab. Your other tabs are fine.", "Reload") { browser.recover(tab) }
                     }
+                    tab.incognito && PrivateLock.locked -> PrivateCover(Modifier.fillMaxSize().padding(top = contentTop).padding(horizontal = 16.dp))
                     tab.session == null -> StartPage(tab.incognito, contentTop, contentBottom, ::startEdit)
                     else -> GeckoPage(browser, tab, Modifier.fillMaxSize().padding(top = pageTop, bottom = pageBottom))
                 }

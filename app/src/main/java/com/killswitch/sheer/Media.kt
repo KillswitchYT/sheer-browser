@@ -48,7 +48,26 @@ object Media {
         browser = b
     }
 
+    /** Where the built-in extension's own pages live (moz-extension://...), once the engine has told us. Empty until then. */
+    @Volatile var baseUrl: String = ""
+        private set
+
+    /** The address of one of the extension's pages (Reader view, the reading list, the QR scanner), or null before the engine is ready. */
+    fun pageUrl(path: String): String? = baseUrl.takeIf { it.isNotEmpty() }?.let { it + path }
+
     fun listen(ext: WebExtension) {
+        ext.metaData?.baseUrl?.let { if (it.isNotEmpty()) baseUrl = it }
+        // The page tools ask which features are switched on (cookie banner reduction), one short reply each time.
+        ext.setMessageDelegate(
+            object : WebExtension.MessageDelegate {
+                override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
+                    val c = app ?: return null
+                    val reply: Any = JSONObject().put("cookieBanners", Settings.cookieBanners(c))
+                    return GeckoResult.fromValue(reply)
+                }
+            },
+            "sheerPrefs",
+        )
         ext.setMessageDelegate(
             object : WebExtension.MessageDelegate {
                 override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {

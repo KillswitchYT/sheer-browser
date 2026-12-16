@@ -177,6 +177,11 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
                 AnimatedVisibility(moreOpen, enter = expandVertically(tween(240)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
                     Column {
                         if (browser.hasHome()) MenuRow(Ic.World, "Homepage", tab != null, plain = true) { close { browser.goHome() } }
+                        MenuRow(Ic.File, "Reader view", hasPage && tab?.incognito != true, plain = true) { close { browser.readerView() } }
+                        MenuRow(Ic.Star, "Save to reading list", hasPage && tab?.incognito != true, plain = true) { close { browser.readerView(save = true) } }
+                        MenuRow(Ic.Clock, "Reading list", true, plain = true) { close { browser.openToolPage("readinglist.html") } }
+                        MenuRow(Ic.Search, "Scan a QR code", true, plain = true) { close { browser.openToolPage("scan.html") } }
+                        MenuRow(Ic.File, "Print or save as PDF", hasPage, plain = true) { close { browser.printPage() } }
                         MenuRow(Ic.Share, "Copy link", hasPage, plain = true) { close { tab?.url?.let { browser.copy(it, "Link") } } }
                     }
                 }

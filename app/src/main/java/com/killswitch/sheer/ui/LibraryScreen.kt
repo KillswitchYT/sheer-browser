@@ -89,6 +89,7 @@ private fun ExtensionsPage(browser: Browser, pad: PaddingValues, seen: MutableSe
                     Extensions.optionsOf(ext)?.let { url -> LinkRow(Ic.Setup, "Settings of $name", false) { browser.newTab(url, false); close() } }
                     if (!ext.isBuiltIn) LinkRow(Ic.Trash, "Remove $name", false) { Extensions.remove(ext) }
                 }
+                if (exts.any { !it.isBuiltIn }) LinkRow(Ic.Reload, "Check for extension updates", false) { Extensions.checkUpdates() }
             }
         }
         item {

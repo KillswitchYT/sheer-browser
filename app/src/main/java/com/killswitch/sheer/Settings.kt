@@ -84,5 +84,11 @@ object Settings {
     /** The web address new tabs open, or empty for Sheer's own start page. A private tab always opens the start page. */
     fun homepage(c: Context) = str(c, "home", "")
 
+    /** Press "reject" on common cookie banners and hide the ones that only offer "accept". On by default; takes effect on the next page. */
+    fun cookieBanners(c: Context) = int(c, "cbanner", 1) == 1
+
+    /** Private tabs are hidden behind Android's confirm prompt every time Sheer leaves the screen. Off by default. */
+    fun privateLock(c: Context) = int(c, "privlock", 0) == 1
+
     fun flag(c: Context, k: String, on: Boolean) = setInt(c, k, if (on) 1 else 0)
 }

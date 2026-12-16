@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Sheer media finder",
-  "version": "1.1",
-  "description": "Tells Sheer which video, audio and stream files a page loads, so the menu can offer to save them, and which user name you typed next to a password field, so a saved password can keep it. Nothing leaves the phone.",
+  "name": "Sheer page tools",
+  "version": "1.2",
+  "description": "Tells Sheer which video, audio and stream files a page loads, which user name you typed next to a password field, and keeps a clean copy of article pages for Reader view. Also holds the reading list, the QR scanner and the cookie banner reducer. Nothing leaves the phone.",
   "browser_specific_settings": {
     "gecko": {
       "id": "media@sheer.killswitch",
@@ -18,6 +18,8 @@
     "webRequest",
     "webNavigation",
     "nativeMessaging",
+    "storage",
+    "unlimitedStorage",
     "<all_urls>"
   ],
   "background": {
@@ -32,6 +34,9 @@
         "https://*/*"
       ],
       "js": [
+        "Readability.js",
+        "reader-scan.js",
+        "banners.js",
         "forms.js"
       ],
       "run_at": "document_idle",

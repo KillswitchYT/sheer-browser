@@ -75,3 +75,44 @@ browser.runtime.onMessage.addListener(function (m, sender) {
   try { if (new URL(sender.url).origin !== m.origin) return; } catch (e) { return; }
   browser.runtime.sendNativeMessage('sheerForms', { origin: m.origin, user: String(m.user || '').slice(0, 200), hasUser: !!m.hasUser, incognito: !!sender.tab.incognito }).catch(function () {});
 });
+
+// ---- Reader view and cookie banners ------------------------------------------------------------------------------------------------------
+
+// Clean copies of article pages (from reader-scan.js), kept in memory only, newest last. A private tab never leaves one.
+const articles = new Map();
+
+// What the app says about switched-on features, asked at most every few seconds.
+let prefs = { cookieBanners: true };
+let prefsAt = 0;
+function getPrefs() {
+  if (Date.now() - prefsAt < 5000) return Promise.resolve(prefs);
+  return browser.runtime.sendNativeMessage('sheerPrefs', { type: 'get' }).then(function (r) {
+    if (r && typeof r === 'object') { prefs = { cookieBanners: r.cookieBanners !== false }; prefsAt = Date.now(); }
+    return prefs;
+  }).catch(function () { return prefs; });
+}
+
+browser.runtime.onMessage.addListener(function (m, sender) {
+  if (!m || typeof m !== 'object') return undefined;
+  if (m.type === 'article') {
+    if (!sender || !sender.tab || sender.tab.incognito || sender.frameId !== 0) return undefined;
+    try { if (new URL(sender.url).href.split('#')[0] !== m.url) return undefined; } catch (e) { return undefined; }
+    if (typeof m.content !== 'string' || m.content.length > 700000) return undefined;
+    articles.delete(m.url);
+    articles.set(m.url, {
+      url: m.url, title: String(m.title || ''), byline: String(m.byline || ''), site: String(m.site || ''), lang: String(m.lang || ''),
+      words: Number(m.words) || 0, content: m.content,
+    });
+    while (articles.size > 12) articles.delete(articles.keys().next().value);
+    return undefined;
+  }
+  if (m.type === 'getArticle') {
+    // Only this extension's own pages may ask for a copy, not a web page.
+    if (!sender || !sender.url || sender.url.indexOf(browser.runtime.getURL('')) !== 0) return undefined;
+    return Promise.resolve(articles.get(String(m.url || '')) || null);
+  }
+  if (m.type === 'prefs') {
+    return getPrefs();
+  }
+  return undefined;
+});

@@ -63,6 +63,9 @@ import com.killswitch.sheer.Gecko
 import com.killswitch.sheer.Bitwarden
 import com.killswitch.sheer.Importer
 import com.killswitch.sheer.Settings
+import com.killswitch.sheer.BwVault
+import com.killswitch.sheer.LoginExport
+import com.killswitch.sheer.PrivateLock
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate
 import com.killswitch.sheer.SiteRules
 import com.killswitch.sheer.SitePerms
@@ -451,13 +454,15 @@ private fun LoginRow(host: String, username: String, first: Boolean, onDelete: (
 /** The convenient side: logins kept on this phone. */
 @Composable
 private fun LocalGroups(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
     @Suppress("UNUSED_VARIABLE") val seenChange = LocalLogins.version
     val rows = LocalLogins.rows()
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(1, seen, "local", "Saved on this phone") {
             if (rows.isEmpty()) StatusRow("Nothing saved yet. Sign in to a site and Sheer keeps the login for next time.", true)
-            rows.take(60).forEachIndexed { i, r -> LoginRow(r.host, r.username, i == 0) { LocalLogins.delete(r.id) } }
-            if (rows.size > 60) StatusRow("${rows.size - 60} more are saved but not listed here.", false)
+            rows.take(300).forEachIndexed { i, r -> LocalLoginRow(r.host, r.username, i == 0) { loginMenu(ctx, r.id) } }
+            if (rows.size > 300) StatusRow("${rows.size - 300} more are saved but not listed here.", false)
+            if (rows.isNotEmpty()) PlainAction("Export saved logins", "Saves a CSV file in Downloads that other password managers can import. It is not encrypted.") { exportAsk(ctx) }
             if (rows.isNotEmpty()) ClearRow("Remove all saved logins", "Cannot be undone.", false) { LocalLogins.clear() }
         }
         Group(2, seen, "local", null) {
@@ -500,11 +505,37 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
 private fun PrivacyPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
     var safe by remember { mutableStateOf(Settings.safeBrowsing(ctx)) }
+    var privLock by remember { mutableStateOf(Settings.privateLock(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "priv", "Mode") {
             Choice("Private", "Trackers blocked, secure pages only, translation on this phone, passwords in Bitwarden.", Privacy.mode == Privacy.PRIVATE, true) { Privacy.choose(ctx, Privacy.PRIVATE) }
             Choice("Convenient", "Fewer broken sites, instant translation through Google, passwords kept on this phone like Firefox.", Privacy.mode == Privacy.CONVENIENT, false) { Privacy.choose(ctx, Privacy.CONVENIENT) }
             Choice("Advanced", "Pick private or convenient for each feature yourself.", Privacy.mode == Privacy.ADVANCED, false) { Privacy.choose(ctx, Privacy.ADVANCED) }
+        }
+        Group(1, seen, "priv", "Private tabs") {
+            ToggleRow(
+                "Lock private tabs",
+                "Private tabs are hidden each time you leave Sheer, until you confirm with your fingerprint, face or screen lock. Needs Android 11 or newer and a screen lock.",
+                privLock, true,
+            ) { on ->
+                val act = ctx as? android.app.Activity
+                if (on) {
+                    if (PrivateLock.available(ctx)) {
+                        privLock = true
+                        Settings.setInt(ctx, "privlock", 1)
+                    } else {
+                        PageAsks.show(Ask("Cannot turn it on", "This needs Android 11 or newer and a PIN, pattern, password or fingerprint set up in Android's settings.") { _, _, _ -> })
+                    }
+                } else if (act != null) {
+                    // Turning a lock off asks for the lock first.
+                    PrivateLock.confirm(act, "Turn off the private tab lock") { ok ->
+                        if (ok) {
+                            privLock = false
+                            Settings.setInt(ctx, "privlock", 0)
+                        }
+                    }
+                }
+            }
         }
         AnimatedVisibility(
             Privacy.mode == Privacy.ADVANCED,
@@ -570,6 +601,7 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
     var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
     var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
     var home by remember { mutableStateOf(Settings.homepage(ctx)) }
+    var banners by remember { mutableStateOf(Settings.cookieBanners(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "browse", "Pages and video") {
             ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
@@ -580,10 +612,24 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
             Choice("Open other apps without asking", "A link you tap goes straight to the app.", linkApps == 1, false) { linkApps = 1; Settings.setInt(ctx, "linkapps", 1) }
             Choice("Never open other apps", "Mail, phone and app links do nothing. Web links always load here.", linkApps == 2, false) { linkApps = 2; Settings.setInt(ctx, "linkapps", 2) }
         }
+        Group(2, seen, "browse", "Cookie banners") {
+            ToggleRow(
+                "Reduce cookie banners",
+                "Presses Reject or Necessary only on common consent banners, and hides banners that only offer Accept. Works on the next page you open. It reads English buttons and does not catch every site.",
+                banners, true,
+            ) { banners = it; Settings.flag(ctx, "cbanner", it) }
+        }
         Group(2, seen, "browse", "Homepage") {
             Choice("Sheer start page", "New tabs open Sheer's own start page. Private tabs always do.", home.isEmpty(), true) { home = ""; Settings.setStr(ctx, "home", "") }
             Choice("A page I choose", if (home.isEmpty()) "New tabs open the address you type." else "$home. Tap to change it.", home.isNotEmpty(), false) {
                 askHome(home) { home = it; Settings.setStr(ctx, "home", it) }
+            }
+        }
+        Group(3, seen, "browse", "Home screen") {
+            PlainAction("Add the search widget", "A search bar for your Home screen. Tap it and Sheer opens ready to type; the plus opens a private tab.") {
+                if (!com.killswitch.sheer.SearchWidget.requestPin(ctx)) {
+                    android.widget.Toast.makeText(ctx, "This launcher cannot add it from here. Press and hold the Home screen, choose Widgets, then Sheer.", android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -948,4 +994,88 @@ private fun SiteLine(title: String, sub: String, hairline: Boolean?, reset: (() 
             }
         }
     }
+}
+
+/** A row that does something when tapped: a title, a quiet line, and a chevron. */
+@Composable
+private fun PlainAction(title: String, sub: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().pressable(onClick).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            BasicText(title, style = ts(16f, weight = FontWeight.Bold))
+            BasicText(sub, style = ts(13f, Aura.Muted))
+        }
+        Spacer(Modifier.size(12.dp))
+        Icon(Ic.Chevron, Aura.Muted, Modifier.size(16.dp))
+    }
+}
+
+/** One saved login in the list. Tap opens what can be done with it. */
+@Composable
+private fun LocalLoginRow(host: String, username: String, first: Boolean, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topHairline()).pressable(onOpen).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(host, style = ts(16f, weight = FontWeight.Bold), maxLines = 1)
+            BasicText(username.ifEmpty { "(no username)" }, style = ts(13f, Aura.Muted), maxLines = 1)
+        }
+        Icon(Ic.Chevron, Aura.Muted, Modifier.size(16.dp))
+    }
+}
+
+/** Runs [then] after the person confirmed with Android's prompt (fingerprint, face or screen lock), or at once when this phone cannot ask. */
+private fun withConfirm(ctx: android.content.Context, title: String, then: () -> Unit) {
+    val act = ctx as? android.app.Activity
+    if (act != null && PrivateLock.available(ctx)) PrivateLock.confirm(act, title) { ok -> if (ok) then() } else then()
+}
+
+private fun askEdit(host: String, what: String, initial: String, secret: Boolean, done: (String) -> Unit) {
+    PageAsks.show(
+        Ask("Edit $what", host, "Save", "Cancel", input = initial, secret = secret) { yes, text, _ -> if (yes) done(text) },
+    )
+}
+
+private fun notSaved(why: String) {
+    PageAsks.show(Ask("Not saved", why) { _, _, _ -> })
+}
+
+/** What can be done with one saved login: see or copy the password, change a part of it, or delete it. The password needs the phone's lock first. */
+private fun loginMenu(ctx: android.content.Context, id: String) {
+    val l = LocalLogins.get(id) ?: return
+    val host = BwVault.hostOf(l.origin) ?: l.origin
+    val rows = listOf(
+        Choice("show", "Show password"), Choice("copypw", "Copy password"), Choice("copyuser", "Copy username"),
+        Choice("edituser", "Edit username"), Choice("editpw", "Edit password"), Choice("editsite", "Edit website"), Choice("delete", "Delete login"),
+    )
+    PageAsks.show(
+        Ask(host, l.username.ifEmpty { "(no username)" }, "OK", "Close", choices = rows) { yes, _, picked ->
+            val what = if (yes && picked.isNotEmpty()) picked[0] else ""
+            when (what) {
+                "show" -> withConfirm(ctx, "Show password") { PageAsks.show(Ask(host, "Password: ${l.password}") { _, _, _ -> }) }
+                "copypw" -> withConfirm(ctx, "Copy password") { LoginExport.copySecret(ctx, "Password", l.password) }
+                "copyuser" -> LoginExport.copySecret(ctx, "Username", l.username)
+                "edituser" -> askEdit(host, "username", l.username, false) { v -> LocalLogins.update(id, username = v.trim()) }
+                "editpw" -> withConfirm(ctx, "Edit password") {
+                    askEdit(host, "password", "", true) { v -> if (!LocalLogins.update(id, password = v)) notSaved("A password cannot be empty.") }
+                }
+                "editsite" -> askEdit(host, "website", l.origin, false) { v ->
+                    val u = UrlInput.homepage(v)
+                    if (u == null || !LocalLogins.update(id, origin = u)) notSaved("That is not a web address. Try something like example.com.")
+                }
+                "delete" -> PageAsks.show(
+                    Ask("Delete this login?", "$host, ${l.username.ifEmpty { "no username" }}. This cannot be undone.", "Delete", "Cancel") { y, _, _ -> if (y) LocalLogins.delete(id) },
+                )
+                else -> {}
+            }
+        },
+    )
+}
+
+private fun exportAsk(ctx: android.content.Context) {
+    PageAsks.show(
+        Ask(
+            "Export every login?", "The file is not encrypted: anyone who gets it can read every password. Import it where you need it, then delete it.", "Export", "Cancel",
+        ) { yes, _, _ -> if (yes) withConfirm(ctx, "Export saved logins") { LoginExport.exportToDownloads(ctx) } },
+    )
 }

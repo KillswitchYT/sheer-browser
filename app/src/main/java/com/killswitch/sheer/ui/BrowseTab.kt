@@ -49,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -272,7 +273,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                         EmptyState(Ic.Alert, "This page crashed", "The engine stopped on this tab. Your other tabs are fine.", "Reload") { browser.recover(tab) }
                     }
                     tab.incognito && PrivateLock.locked -> PrivateCover(Modifier.fillMaxSize().padding(top = contentTop).padding(horizontal = 16.dp))
-                    tab.session == null -> StartPage(tab.incognito, contentTop, contentBottom, ::startEdit)
+                    tab.session == null -> if (tab.url.isEmpty()) StartPage(browser, tab, contentTop, contentBottom) // a restored tab is about to load
                     else -> GeckoPage(browser, tab, Modifier.fillMaxSize().padding(top = pageTop, bottom = pageBottom))
                 }
             }
@@ -458,28 +459,10 @@ private fun NavButton(icon: Ic, backdrop: Backdrop, enabled: Boolean, onClick: (
         if (enabled) onClick else ({}), backdrop,
         Modifier.size(44.dp).graphicsLayer { alpha = if (enabled) 1f else .4f },
         isInteractive = enabled, height = 44.dp, horizontalPadding = 0.dp,
+        // Same tint and blur as the address pill beside it.
+        blurDp = 8f,
+        surfaceColor = if (UiPrefs.frosted) Color.Unspecified else if (Aura.isDark) Color(0xFF121212).copy(.4f) else Color(0xFFFAFAFA).copy(.4f),
     ) { Icon(icon, Aura.Text, Modifier.size(20.dp)) }
-}
-
-/** What a tab with no page shows: what the app is for, and the one thing to do next. */
-@Composable
-private fun StartPage(incognito: Boolean, topInset: Dp, bottomInset: Dp, onSearch: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).padding(horizontal = 20.dp).staggerIn(0),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(if (incognito) Ic.Private else Ic.Shield, Aura.Muted, Modifier.size(36.dp))
-        Spacer(Modifier.height(12.dp))
-        BasicText(if (incognito) "Private tab" else "Sheer", style = ts(34f, weight = FontWeight.ExtraBold))
-        Spacer(Modifier.height(6.dp))
-        BasicText(
-            if (incognito) "No history, no cookies and no saved tabs from this tab. Close all private tabs in Tabs to wipe it."
-            else "Sheer keeps nothing about you: no account, no analytics, no ads.",
-            style = ts(15f, Aura.Muted),
-        )
-        Spacer(Modifier.height(18.dp))
-        AccentPill("Search or type an address", onSearch)
-    }
 }
 
 /** The real page. Gecko draws into a view that Compose hosts; a new session is handed to it once the engine has opened it. */

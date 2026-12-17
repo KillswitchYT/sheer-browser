@@ -44,6 +44,14 @@ object UrlInput {
         return h
     }
 
+    /** A short name for a site's tile: "en.wikipedia.org" is "wikipedia". An IP address stays whole. */
+    fun siteName(host: String): String {
+        val p = host.substringBefore(':').split('.')
+        if (p.size < 2 || p.all { part -> part.all { it.isDigit() } }) return host
+        val second = p.size > 2 && p[p.size - 2] in listOf("co", "com", "org", "net", "edu", "gov", "ac")
+        return p[p.size - if (second) 3 else 2]
+    }
+
     /** Only web addresses may be opened from outside the app (a link tapped in another app). */
     fun isWeb(url: String?): Boolean = url != null && WEB.matches(url.trim())
 

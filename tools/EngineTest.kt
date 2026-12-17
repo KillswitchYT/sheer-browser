@@ -547,6 +547,9 @@ fun main() {
         nr.stop(); f.delete()
     }
 
+    for ((h, n) in listOf("google.com" to "google", "en.wikipedia.org" to "wikipedia", "bbc.co.uk" to "bbc", "t.co" to "t", "localhost" to "localhost", "192.168.1.1" to "192.168.1.1"))
+        check("site name of $h", UrlInput.siteName(h) == n)
+
     bwTests()
     dateTests()
     siteTests()

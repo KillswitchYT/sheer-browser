@@ -94,6 +94,16 @@ object History {
         return out
     }
 
+    /** The most visited pages, for the start page. */
+    fun top(c: Context): List<Visit> {
+        val out = ArrayList<Visit>()
+        runCatching {
+            db(c).rawQuery("SELECT url, title, last, count FROM visits ORDER BY count DESC, last DESC LIMIT 300", null)
+                .use { q -> while (q.moveToNext()) out.add(Visit(q.getString(0), q.getString(1), q.getLong(2), q.getInt(3))) }
+        }
+        return out
+    }
+
     fun delete(c: Context, url: String) {
         io.execute { runCatching { db(c).execSQL("DELETE FROM visits WHERE url = ?", arrayOf(url)); changed() } }
     }

@@ -46,6 +46,7 @@ fun LiquidButton(
     surfaceColor: Color = Color.Unspecified,
     height: Dp = 48f.dp,
     horizontalPadding: Dp = 16f.dp,
+    blurDp: Float = 2f,
     content: @Composable RowScope.() -> Unit
 ) {
     val animationScope = rememberCoroutineScope()
@@ -68,7 +69,8 @@ fun LiquidButton(
                         blur(14f.dp.toPx())
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
-                        lens(14f.dp.toPx(), 28f.dp.toPx(), depthEffect = true, chromaticAberration = true)
+                        blur(blurDp.dp.toPx())
+                        lens(12f.dp.toPx(), 24f.dp.toPx())
                     }
                 },
                 layerBlock = if (isInteractive) {

@@ -115,6 +115,9 @@ private fun Modifier.paintedGlass(corner: Dp, light: Boolean): Modifier = drawBe
     )
 }
 
+/** The tint of clear glass. Barely there: the bend and the bright rim are what make it read as glass. */
+internal fun clearTint(): Color = if (Aura.isDark) Color.Black.copy(0.05f) else Color.White.copy(0.12f)
+
 /** A glass pill for typing in, with the same effects as the library's buttons. */
 @Composable
 fun LiquidField(
@@ -136,8 +139,7 @@ fun LiquidField(
                         blur(14f.dp.toPx())
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
-                        // Clear glass, as Kyant's demo does it: a soft blur and an even bend at the rim.
-                        blur(8f.dp.toPx())
+                        // Clear glass, as in Kyant's demos: no blur, almost no tint, a bend at the rim only.
                         lens(12f.dp.toPx(), 24f.dp.toPx())
                     }
                 },
@@ -145,7 +147,7 @@ fun LiquidField(
                 onDrawSurface = {
                     drawRect(
                         if (frosted) (if (isLightTheme) Color.White.copy(0.68f) else Color(0xFF0E1522).copy(0.64f))
-                        else (if (isLightTheme) Color(0xFFFAFAFA).copy(0.4f) else Color(0xFF121212).copy(0.4f))
+                        else clearTint()
                     )
                 }
             )

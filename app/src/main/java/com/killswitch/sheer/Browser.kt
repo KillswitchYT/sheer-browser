@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import com.killswitch.sheer.ui.ScrollWatch
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -84,6 +85,8 @@ class Browser(private val app: Context) {
     val tabs = mutableStateListOf<BTab>()
     val groups = mutableStateListOf<TabGroup>()
     var selectedId by mutableIntStateOf(-1)
+    /** Trackers the engine has stopped, all time. Private tabs are not counted. */
+    var blocked by mutableIntStateOf(Settings.str(app, "blocked").toIntOrNull() ?: 0)
     private var nextId = 1
 
     /** True while the app is on screen. Set by the activity. A page process that stops while the app is away is not a crash. */
@@ -214,6 +217,7 @@ class Browser(private val app: Context) {
             lastSaved = json
             Settings.setStr(app, "tabs", json)
         }
+        Settings.setStr(app, "blocked", blocked.toString())
         saveStates(keep)
     }
 
@@ -424,6 +428,7 @@ class Browser(private val app: Context) {
         s.promptDelegate = null
         s.permissionDelegate = null
         s.historyDelegate = null
+        s.contentBlockingDelegate = null
         if (PageMedia.tab === t) PageMedia.session?.let { PageMedia.deactivate(it) }
         s.mediaSessionDelegate = null
         s.close()
@@ -631,6 +636,14 @@ class Browser(private val app: Context) {
         // History is only recorded for normal tabs. A private tab gets no delegate at all, so there is nothing to record and links never
         // show as visited.
         if (!t.incognito) {
+            s.contentBlockingDelegate = object : ContentBlocking.Delegate {
+                override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) {
+                    if (event.isBlocking && event.antiTrackingCategory != ContentBlocking.AntiTracking.NONE) {
+                        blocked++
+                        scheduleSave()
+                    }
+                }
+            }
             s.historyDelegate = object : GeckoSession.HistoryDelegate {
                 override fun onVisited(session: GeckoSession, url: String, lastVisitedURL: String?, flags: Int): GeckoResult<Boolean>? {
                     val top = flags and GeckoSession.HistoryDelegate.VISIT_TOP_LEVEL != 0

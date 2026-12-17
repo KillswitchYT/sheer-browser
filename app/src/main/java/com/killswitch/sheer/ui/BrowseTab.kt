@@ -49,7 +49,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -459,9 +458,6 @@ private fun NavButton(icon: Ic, backdrop: Backdrop, enabled: Boolean, onClick: (
         if (enabled) onClick else ({}), backdrop,
         Modifier.size(44.dp).graphicsLayer { alpha = if (enabled) 1f else .4f },
         isInteractive = enabled, height = 44.dp, horizontalPadding = 0.dp,
-        // Same tint and blur as the address pill beside it.
-        blurDp = 8f,
-        surfaceColor = if (UiPrefs.frosted) Color.Unspecified else if (Aura.isDark) Color(0xFF121212).copy(.4f) else Color(0xFFFAFAFA).copy(.4f),
     ) { Icon(icon, Aura.Text, Modifier.size(20.dp)) }
 }
 

@@ -1,6 +1,7 @@
 package com.killswitch.sheer.ui
 
 import android.net.Uri
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -60,7 +63,7 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
     }
     val sites = remember(data) {
         val top = data.first.filter { UrlInput.isWeb(it.url) }.groupBy { UrlInput.host(it.url) }
-            .entries.sortedByDescending { e -> e.value.sumOf { it.count } }.take(8)
+            .entries.sortedByDescending { e -> e.value.sumOf { it.count } }.take(16)
         val names = top.map { UrlInput.siteName(it.key) }
         top.mapIndexed { i, e ->
             val u = Uri.parse(e.value.first().url)
@@ -74,6 +77,7 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
     val jumpUrl = other?.url ?: recent?.url
     val jumpTitle = other?.title ?: recent?.title
 
+    var expanded by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize()
             // Two soft terracotta lights, so the glass bars have something to bend.
@@ -84,13 +88,16 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
     ) {
-        Spacer(Modifier.height(topInset + 24.dp))
-        Row(Modifier.staggerIn(0), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.Shield, Aura.AccentText, Modifier.size(28.dp))
-            Spacer(Modifier.width(10.dp))
-            BasicText("Sheer", style = ts(30f, weight = FontWeight.ExtraBold))
+        Spacer(Modifier.height(topInset + 28.dp))
+        Column(Modifier.staggerIn(0)) {
+            BasicText("Sheer", style = ts(15f, Aura.AccentText, FontWeight.ExtraBold))
+            Row(verticalAlignment = Alignment.Bottom) {
+                BasicText("%,d".format(browser.blocked), style = ts(48f, weight = FontWeight.ExtraBold))
+                Spacer(Modifier.width(10.dp))
+                BasicText("trackers blocked", Modifier.padding(bottom = 10.dp), style = ts(15f, Aura.Muted))
+            }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
         if (jumpUrl != null) {
             val host = UrlInput.host(jumpUrl)
             Row(
@@ -102,24 +109,33 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
                 Monogram(UrlInput.siteName(host), 48.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    BasicText("Jump back in", style = ts(12f, Aura.AccentText, FontWeight.ExtraBold))
+                    BasicText("Continue", style = ts(12f, Aura.AccentText, FontWeight.ExtraBold))
                     BasicText(jumpTitle.orEmpty().ifEmpty { host }, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicText(host, style = ts(13f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(22.dp))
         }
-        sites.chunked(4).forEachIndexed { r, row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 18.dp).staggerIn(2 + r)) {
-                row.forEach { s ->
-                    Column(Modifier.weight(1f).pressable { browser.go(s.root) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Monogram(s.name, 60.dp)
-                        Spacer(Modifier.height(8.dp))
-                        BasicText(s.name, Modifier.padding(horizontal = 4.dp), style = ts(12f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.animateContentSize().staggerIn(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            (if (expanded) sites else sites.take(8)).chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { s ->
+                        Row(
+                            Modifier.weight(1f).pressable { browser.go(s.root) }
+                                .background(Aura.overlay(.07f), RoundedCornerShape(50)).padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Monogram(s.name, 36.dp)
+                            Spacer(Modifier.width(10.dp))
+                            BasicText(s.name, style = ts(13f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
+        if (sites.size > 8) {
+            BasicText(if (expanded) "Show less" else "Show all", Modifier.pressable { expanded = !expanded }.padding(vertical = 14.dp, horizontal = 8.dp), style = ts(14f, Aura.AccentText, FontWeight.ExtraBold))
         }
         if (sites.isEmpty() && jumpUrl == null) BasicText("Sites you visit often will show up here.", style = ts(15f, Aura.Muted))
         Spacer(Modifier.height(bottomInset + 72.dp)) // lets the last row scroll clear of both bars

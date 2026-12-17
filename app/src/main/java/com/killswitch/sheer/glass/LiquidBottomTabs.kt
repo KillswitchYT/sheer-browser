@@ -73,9 +73,8 @@ fun LiquidBottomTabs(
     val frosted = UiPrefs.frosted
     val containerColor =
         if (frosted) { if (isLightTheme) Color.White.copy(0.72f) else Color(0xFF0E1522).copy(0.70f) }
-        else if (isLightTheme) Color(0xFFFAFAFA).copy(0.4f)
-        else Color(0xFF121212).copy(0.4f)
-    val blurDp = if (frosted) 14f else 8f // clear: the values of Kyant's own demo
+        else clearTint()
+    val blurDp = if (frosted) 14f else 0f // clear glass has no blur
 
     val tabsBackdrop = rememberLayerBackdrop()
 
@@ -173,7 +172,7 @@ fun LiquidBottomTabs(
                     effects = {
                         vibrancy()
                         if (blurDp > 0f) blur(blurDp.dp.toPx())
-                        if (frosted) lens(12f.dp.toPx(), 18f.dp.toPx()) else lens(24f.dp.toPx(), 24f.dp.toPx())
+                        if (frosted) lens(12f.dp.toPx(), 18f.dp.toPx()) else lens(16f.dp.toPx(), 32f.dp.toPx())
                     },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress

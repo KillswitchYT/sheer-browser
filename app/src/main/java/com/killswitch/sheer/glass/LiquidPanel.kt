@@ -138,7 +138,7 @@ fun LiquidField(
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
                         // Clear glass: no blur at all, so the page behind stays sharp, and a strong lens that bends it at the rim.
-                        lens(16f.dp.toPx(), 32f.dp.toPx(), depthEffect = true, chromaticAberration = true)
+                        lens(16f.dp.toPx(), 40f.dp.toPx(), depthEffect = true, chromaticAberration = true)
                     }
                 },
                 highlight = { Highlight.Default },

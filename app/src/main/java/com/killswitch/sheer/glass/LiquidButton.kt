@@ -68,7 +68,7 @@ fun LiquidButton(
                         blur(14f.dp.toPx())
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
-                        lens(14f.dp.toPx(), 28f.dp.toPx(), depthEffect = true, chromaticAberration = true)
+                        lens(14f.dp.toPx(), 34f.dp.toPx(), depthEffect = true, chromaticAberration = true)
                     }
                 },
                 layerBlock = if (isInteractive) {

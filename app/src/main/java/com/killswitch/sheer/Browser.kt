@@ -89,7 +89,7 @@ class Browser(private val app: Context) {
     var blocked by mutableIntStateOf(Settings.str(app, "blocked").toIntOrNull() ?: 0)
 
     /** A tab that was closed: enough to bring it back the way it was. Kept in memory only, never written to disk. */
-    class ClosedTab(val url: String, val title: String, val live: GeckoSession.SessionState?, val desktop: Boolean)
+    class ClosedTab(val url: String, val title: String, val live: GeckoSession.SessionState?, val desktop: Boolean, val index: Int, val group: Int)
     private val closedStack = ArrayList<ClosedTab>()
     var closedCount by mutableIntStateOf(0)
     /** Set when a tab was just closed from the tab list: the shell offers "Undo" for a few seconds. */
@@ -413,7 +413,7 @@ class Browser(private val app: Context) {
         if (i < 0) return
         val t = tabs.removeAt(i)
         if (!t.incognito && UrlInput.isWeb(t.url)) {
-            val c = ClosedTab(t.url, t.title, t.live, t.desktop)
+            val c = ClosedTab(t.url, t.title, t.live, t.desktop, i, t.group)
             closedStack.add(c)
             if (closedStack.size > 10) closedStack.removeAt(0)
             closedCount = closedStack.size
@@ -441,7 +441,9 @@ class Browser(private val app: Context) {
         val t = BTab(nextId++, c.url, c.title)
         t.live = c.live
         t.desktop = c.desktop
-        tabs.add(t)
+        // Back in its old slot, and in its old group if that group still has tabs.
+        if (c.group != 0 && tabs.any { it.group == c.group }) t.group = c.group
+        tabs.add(c.index.coerceIn(0, tabs.size), t)
         selectedId = t.id
         ensure(t)
         scheduleSave()

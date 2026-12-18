@@ -3,6 +3,7 @@
 // corner and padding are parameters. See third_party/AndroidLiquidGlass-LICENSE.
 package com.killswitch.sheer.glass
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -62,11 +63,15 @@ fun LiquidPanel(
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.6f)
         else Color(0xFF121212).copy(0.4f)
-    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 7) else 0
+    val mode = if (UiPrefs.flatPanels) 1 else if (UiPrefs.panelMode >= 0) UiPrefs.panelMode else if (overScene && UiPrefs.unslop) 8 else if (overScene) (if (UiPrefs.realBlockGlass) 6 else 7) else 0
     val glass = if (mode == 1) {
         Modifier.clip(RoundedCornerShape(corner)).background(containerColor)
     } else if (mode == 7) {
         Modifier.paintedGlass(corner, isLightTheme)
+    } else if (mode == 8) {
+        // The quiet design: a flat card with a hairline, no painted glass.
+        val r = RoundedCornerShape(if (corner > 20.dp) 20.dp else corner)
+        Modifier.clip(r).background(Aura.Card).border(1.dp, Aura.overlay(.08f), r)
     } else {
         Modifier.drawBackdrop(
             backdrop = backdrop,

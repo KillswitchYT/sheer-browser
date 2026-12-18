@@ -266,7 +266,7 @@ private fun BoxScope.UndoPill(browser: Browser, backdrop: Backdrop) {
         LiquidButton({ browser.reopenClosed() }, backdrop, height = 44.dp, horizontalPadding = 20.dp) {
             BasicText("Tab closed", style = tsg(14f, Aura.Text, FontWeight.Bold))
             Spacer(Modifier.width(14.dp))
-            BasicText("Undo", style = tsg(14f, Aura.AccentText, FontWeight.ExtraBold))
+            BasicText("Undo", style = tsg(14f, Aura.Link, FontWeight.ExtraBold))
         }
     }
 }

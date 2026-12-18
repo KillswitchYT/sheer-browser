@@ -85,6 +85,7 @@ object Settings {
     fun homepage(c: Context) = str(c, "home", "")
 
     /** Press "reject" on common cookie banners and hide the ones that only offer "accept". On by default; takes effect on the next page. */
+    fun unslop(c: Context) = int(c, "unslop", 1) == 1
     fun defaultAsked(c: Context) = int(c, "defask", 0) == 1
     fun cookieBanners(c: Context) = int(c, "cbanner", 1) == 1
 

@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(b)
         // If the app died last time, say why before starting anything, so the report can be read even if it would die again.
         val report = CrashLog.pending(this)
+        // The app died last time with the quiet design on: start on the original look, it can be switched on again in Settings.
+        if (report != null && Settings.unslop(this)) Settings.flag(this, "unslop", false)
         if (report != null) showReport(report) { start(b) } else start(b)
     }
 
@@ -121,6 +123,7 @@ class MainActivity : ComponentActivity() {
         UiPrefs.addressTop = Settings.addressTop(this)
         UiPrefs.pageUnder = Settings.pageUnder(this)
         UiPrefs.frosted = Settings.frosted(this)
+        UiPrefs.unslop = Settings.unslop(this)
         UiPrefs.calmGlass = Settings.calmGlass(this)
         UiPrefs.skipHidden = Settings.skipHidden(this)
         UiPrefs.testHide = Settings.testHide(this)

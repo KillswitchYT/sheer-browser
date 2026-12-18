@@ -285,6 +285,22 @@ private fun Group(index: Int, seen: MutableSet<Any>, key: String, label: String?
 /** One row of the hub: an accent tile with the icon, the name, one live line about its state, and a chevron. */
 @Composable
 private fun HubRow(page: SetPage, summary: String, index: Int, seen: MutableSet<Any>, onClick: () -> Unit) {
+    if (UiPrefs.unslop) {
+        // The quiet design: a plain list on the ground, no card and no tinted icon square.
+        Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("hub-${page.name}"))) {
+            Row(Modifier.fillMaxWidth().pressable(onClick).padding(horizontal = 4.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(page.icon, Aura.Muted, Modifier.size(24.dp))
+                Spacer(Modifier.size(16.dp))
+                Column(Modifier.weight(1f)) {
+                    BasicText(page.title, style = ts(17f), maxLines = 1)
+                    BasicText(summary, style = ts(13f, Aura.Muted), maxLines = 1)
+                }
+                Icon(Ic.Chevron, Aura.Muted, Modifier.size(18.dp))
+            }
+            Box(Modifier.fillMaxWidth().padding(start = 44.dp).height(1.dp).background(Aura.overlay(.08f)))
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("hub-${page.name}"))) {
         LiquidPanel(
             glassBackdrop(), Modifier.fillMaxWidth().pressable(onClick), overScene = true,
@@ -330,7 +346,13 @@ private fun AppearancePage(seen: MutableSet<Any>) {
     var frosted by remember { mutableStateOf(UiPrefs.frosted) }
     var autoText by remember { mutableStateOf(Settings.autoText(ctx)) }
     var pct by remember { mutableIntStateOf(Settings.textPercent(ctx)) }
+    var unslop by remember { mutableStateOf(UiPrefs.unslop) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "look", "Design") {
+            ToggleRow("Unslop design", "Flat graphite surfaces, one type weight, plain text actions and the accent kept for the main action and the selection. Switch it off for the original look.", unslop, true) {
+                unslop = it; Settings.flag(ctx, "unslop", it); UiPrefs.unslop = it
+            }
+        }
         Group(0, seen, "look", "Theme") {
             THEMES.forEachIndexed { i, name ->
                 Choice(name, null, theme == i, i == 0) {
@@ -386,7 +408,7 @@ private fun TextSizeRow(pct: Int, onChange: (Int) -> Unit) {
             BasicText("The quick brown fox jumps over the lazy dog.", style = ts(sample.coerceIn(8f, 40f)))
         }
         if (pct != 100) {
-            BasicText("Back to 100%", Modifier.padding(top = 6.dp).pressable { onChange(100) }.padding(vertical = 6.dp), style = ts(14f, Aura.AccentText, FontWeight.Bold))
+            BasicText("Back to 100%", Modifier.padding(top = 6.dp).pressable { onChange(100) }.padding(vertical = 6.dp), style = ts(14f, Aura.Link, FontWeight.Bold))
         }
     }
 }
@@ -887,8 +909,8 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
             enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 6 },
             exit = fadeOut(tween(150)) + slideOutHorizontally(tween(220)) { -it / 6 },
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { Column(Modifier.staggerIn(0, seen.add("set-head")).padding(bottom = 6.dp)) { PageTitle("Settings", "Kept on this phone only") } }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(if (UiPrefs.unslop) 0.dp else 12.dp)) {
+                item { Column(Modifier.staggerIn(0, seen.add("set-head")).padding(bottom = if (UiPrefs.unslop) 20.dp else 6.dp)) { PageTitle("Settings", "Kept on this phone only") } }
                 SetPage.values().forEachIndexed { i, p ->
                     item(key = p.name) { HubRow(p, summaryOf(p), i + 1, seen) { openName = p.name } }
                 }
@@ -1000,7 +1022,7 @@ private fun SiteLine(title: String, sub: String, hairline: Boolean?, reset: (() 
         }
         if (reset != null) {
             Box(Modifier.pressable { reset() }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
-                BasicText("Reset", style = ts(14f, Aura.AccentText, FontWeight.Bold))
+                BasicText("Reset", style = ts(14f, Aura.Link, FontWeight.Bold))
             }
         }
     }

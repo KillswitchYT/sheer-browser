@@ -74,9 +74,9 @@ fun TabsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOpen:
                 PageTitle("Tabs", if (tabs.size == 1) "1 page open" else "${tabs.size} pages open")
                 Box(Modifier.padding(start = 4.dp)) { AccentPill("New tab", { browser.newTab(); onOpen() }) }
                 Row(Modifier.pressable { browser.newTab(incognito = true); onOpen() }.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Ic.Private, Aura.AccentText, Modifier.size(20.dp))
+                    Icon(Ic.Private, Aura.Glyph, Modifier.size(20.dp))
                     Spacer(Modifier.size(10.dp))
-                    BasicText("New private tab", style = ts(15f, Aura.AccentText, FontWeight.Bold))
+                    BasicText("New private tab", style = ts(15f, Aura.Link, FontWeight.Bold))
                 }
                 if (tabs.any { it.incognito }) {
                     Row(Modifier.pressable { browser.closePrivate() }.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +201,7 @@ private fun IdleHeader(browser: Browser, count: Int, open: Boolean, seen: Mutabl
             }
             Icon(Ic.Chevron, Aura.Muted, Modifier.size(14.dp).rotate(turn))
         }
-        Box(Modifier.pressable { browser.closeInactive() }.padding(14.dp)) { BasicText("Close all", style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
+        Box(Modifier.pressable { browser.closeInactive() }.padding(14.dp)) { BasicText("Close all", style = ts(14f, Aura.Link, FontWeight.Bold)) }
     }
 }
 

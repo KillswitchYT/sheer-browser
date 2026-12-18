@@ -52,7 +52,7 @@ object Aura {
     private var systemDark by mutableStateOf(true)
 
     val isDark: Boolean get() = Palettes.useDark(mode, systemDark)
-    private val p: Palettes.P get() = if (isDark) Palettes.DARK else Palettes.LIGHT
+    private val p: Palettes.P get() = if (UiPrefs.unslop) (if (isDark) Palettes.DARK_QUIET else Palettes.LIGHT_QUIET) else (if (isDark) Palettes.DARK else Palettes.LIGHT)
 
     /** Every colour below is read from the state above, so changing the theme repaints the whole app by itself. */
     fun apply(mode: Int, systemDark: Boolean) { this.mode = mode; this.systemDark = systemDark }
@@ -61,6 +61,10 @@ object Aura {
     val Lift: Color get() = Color(p.lift)
     val Lift2: Color get() = Color(p.lift2)
     val Accent: Color get() = Color(p.accent)
+    /** A text action (Done, Cancel, Reset): the accent in the original design, plain text in the quiet one. */
+    val Link: Color get() = if (UiPrefs.unslop) Aura.Text else AccentText
+    /** An icon that only decorates: muted in the quiet design. */
+    val Glyph: Color get() = if (UiPrefs.unslop) Aura.Muted else AccentText
     val AccentText: Color get() = Color(p.accentText)
     val OnAccent: Color get() = Color(p.onAccent)
     val Text: Color get() = Color(p.text)
@@ -83,7 +87,7 @@ val Jakarta = FontFamily(
 
 /** Text style shorthand. Tabular numerals keep the clock digits from jiggling as they tick. */
 fun ts(size: Float, color: Color = Aura.Text, weight: FontWeight = FontWeight.Medium, tracking: Float = 0f) = TextStyle(
-    color = color, fontSize = size.sp, fontWeight = weight, fontFamily = Jakarta,
+    color = color, fontSize = size.sp, fontWeight = if (UiPrefs.unslop) FontWeight.Medium else weight, fontFamily = Jakarta,
     letterSpacing = tracking.sp, fontFeatureSettings = "tnum",
 )
 
@@ -99,6 +103,7 @@ fun centered(s: TextStyle) = s.copy(textAlign = TextAlign.Center)
 
 /** The scene behind everything, which the glass refracts. One cool graphite hue, only lighter and darker. */
 fun DrawScope.drawAuraScene() {
+    if (UiPrefs.unslop) { drawRect(Aura.Ink); return }
     val w = size.width
     val h = size.height
     val big = maxOf(w, h)

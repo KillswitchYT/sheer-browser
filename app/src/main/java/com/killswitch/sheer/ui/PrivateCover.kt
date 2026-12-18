@@ -22,7 +22,7 @@ fun PrivateCover(modifier: Modifier) {
     LaunchedEffect(Unit) { if (act != null) PrivateLock.unlock(act) }
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Ic.Lock, Aura.AccentText, Modifier.size(40.dp))
+            Icon(Ic.Lock, Aura.Glyph, Modifier.size(40.dp))
             Spacer(Modifier.size(14.dp))
             BasicText("Private tabs are locked", style = ts(20f, weight = FontWeight.ExtraBold))
             Spacer(Modifier.size(6.dp))

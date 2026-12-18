@@ -34,6 +34,7 @@ import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 
@@ -115,9 +116,6 @@ private fun Modifier.paintedGlass(corner: Dp, light: Boolean): Modifier = drawBe
     )
 }
 
-/** The tint of clear glass. Barely there: the bend and the bright rim are what make it read as glass. */
-internal fun clearTint(): Color = if (Aura.isDark) Color.Black.copy(0.05f) else Color.White.copy(0.12f)
-
 /** A glass pill for typing in, with the same effects as the library's buttons. */
 @Composable
 fun LiquidField(
@@ -139,15 +137,16 @@ fun LiquidField(
                         blur(14f.dp.toPx())
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
-                        // Clear glass, as in Kyant's demos: no blur, almost no tint, a bend at the rim only.
-                        lens(12f.dp.toPx(), 24f.dp.toPx())
+                        // Clear glass: no blur at all, so the page behind stays sharp, and a strong lens that bends it at the rim.
+                        lens(16f.dp.toPx(), 32f.dp.toPx(), depthEffect = true, chromaticAberration = true)
                     }
                 },
                 highlight = { Highlight.Default },
+                innerShadow = { if (frosted) null else InnerShadow(radius = 6f.dp, alpha = 0.25f) },
                 onDrawSurface = {
                     drawRect(
                         if (frosted) (if (isLightTheme) Color.White.copy(0.68f) else Color(0xFF0E1522).copy(0.64f))
-                        else clearTint()
+                        else (if (isLightTheme) Color.Black.copy(0.05f) else Color.Black.copy(0.17f))
                     )
                 }
             )

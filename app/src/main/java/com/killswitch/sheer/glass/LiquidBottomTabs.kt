@@ -69,11 +69,14 @@ fun LiquidBottomTabs(
     content: @Composable RowScope.() -> Unit
 ) {
     val isLightTheme = !Aura.isDark
-    val accentColor = Aura.AccentText
+    val accentColor =
+        if (isLightTheme) Aura.Text
+        else Color(0xFFE6E8EF)
     val frosted = UiPrefs.frosted
     val containerColor =
         if (frosted) { if (isLightTheme) Color.White.copy(0.72f) else Color(0xFF0E1522).copy(0.70f) }
-        else clearTint()
+        else if (isLightTheme) Color.Black.copy(0.05f)
+        else Color.Black.copy(0.17f)
     val blurDp = if (frosted) 14f else 0f // clear glass has no blur
 
     val tabsBackdrop = rememberLayerBackdrop()
@@ -172,7 +175,7 @@ fun LiquidBottomTabs(
                     effects = {
                         vibrancy()
                         if (blurDp > 0f) blur(blurDp.dp.toPx())
-                        if (frosted) lens(12f.dp.toPx(), 18f.dp.toPx()) else lens(16f.dp.toPx(), 32f.dp.toPx())
+                        if (frosted) lens(12f.dp.toPx(), 18f.dp.toPx()) else lens(24f.dp.toPx(), 36f.dp.toPx(), depthEffect = true)
                     },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
@@ -246,8 +249,7 @@ fun LiquidBottomTabs(
                         val progress = dampedDragAnimation.pressProgress
                         // The icons and labels pass through this lens while the bubble is held. Frosted keeps it gentle and drops the colour
                         // fringes, which is what made them smear.
-                        if (frosted) lens(5f.dp.toPx() * progress, 8f.dp.toPx() * progress)
-                        else lens(10f.dp.toPx() * progress, 14f.dp.toPx() * progress, chromaticAberration = true)
+                        lens(5f.dp.toPx() * progress, 8f.dp.toPx() * progress)
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress

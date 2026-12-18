@@ -68,7 +68,7 @@ fun LiquidButton(
                         blur(14f.dp.toPx())
                         lens(8f.dp.toPx(), 14f.dp.toPx())
                     } else {
-                        lens(12f.dp.toPx(), 24f.dp.toPx())
+                        lens(14f.dp.toPx(), 28f.dp.toPx(), depthEffect = true, chromaticAberration = true)
                     }
                 },
                 layerBlock = if (isInteractive) {
@@ -109,7 +109,7 @@ fun LiquidButton(
                     } else if (!tint.isSpecified) {
                         drawRect(
                             if (frosted) (if (Aura.isDark) Color(0xFF0E1522).copy(0.64f) else Color.White.copy(0.68f))
-                            else clearTint(),
+                            else (if (Aura.isDark) Color.Black.copy(0.17f) else Color.Black.copy(0.05f)),
                         )
                     }
                 }

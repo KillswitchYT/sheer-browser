@@ -1,5 +1,8 @@
 package com.killswitch.sheer.ui
 
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import android.app.Activity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -351,12 +354,35 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                     }
                 } else {
                     val host = UrlInput.host(tab?.url.orEmpty())
+                    // A swipe sideways on the pill moves to the next or the previous tab; the pill follows the finger and springs back.
+                    var sideDrag by remember { mutableFloatStateOf(0f) }
+                    var sideActive by remember { mutableStateOf(false) }
+                    val sideShown by animateFloatAsState(
+                        if (sideActive) sideDrag else 0f,
+                        if (sideActive) snap<Float>() else spring<Float>(dampingRatio = 0.6f, stiffness = 400f),
+                        label = "pillSide",
+                    )
                     Row(
                         Modifier.weight(1f).fillMaxSize().pillGestures(
                             onTap = { startEdit() },
                             onHold = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); UiPrefs.quickMenu = true },
                             onSwipeDown = { UiPrefs.barsHidden = true },
-                        ),
+                            onSide = { total -> sideActive = true; sideDrag = total },
+                            onSideEnd = { total, passed ->
+                                sideActive = false
+                                // Read the tab now, not from when this lambda was made: the gesture keeps the first one.
+                                val cur = browser.current
+                                if (passed && cur != null) {
+                                    val same = browser.tabs.filter { it.incognito == cur.incognito }
+                                    val at = same.indexOfFirst { it.id == cur.id }
+                                    val to = if (at >= 0) same.getOrNull(at + if (total < 0f) 1 else -1) else null
+                                    if (to != null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        browser.select(to.id)
+                                    }
+                                }
+                            },
+                        ).graphicsLayer { translationX = sideShown.coerceIn(-300f, 300f) * 0.4f },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (tab?.incognito == true) {
@@ -491,8 +517,25 @@ private fun GeckoPage(browser: Browser, tab: BTab, modifier: Modifier) {
     )
 }
 
-/** The address pill: a tap edits the address, a hold opens the quick menu, a pull down puts the bars away. */
-private fun Modifier.pillGestures(onTap: () -> Unit, onHold: () -> Unit, onSwipeDown: () -> Unit): Modifier = this
+/** The address pill: a tap edits the address, a hold opens the quick menu, a pull down puts the bars away, a swipe sideways changes tab. */
+private fun Modifier.pillGestures(
+    onTap: () -> Unit,
+    onHold: () -> Unit,
+    onSwipeDown: () -> Unit,
+    onSide: (Float) -> Unit,
+    onSideEnd: (Float, Boolean) -> Unit,
+): Modifier = this
+    .pointerInput(Unit) {
+        var total = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { total = 0f },
+            onDragEnd = { onSideEnd(total, kotlin.math.abs(total) > 56.dp.toPx()); total = 0f },
+            onDragCancel = { onSideEnd(0f, false); total = 0f },
+        ) { _, dx ->
+            total += dx
+            onSide(total)
+        }
+    }
     .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }, onLongPress = { onHold() }) }
     .pointerInput(Unit) {
         var total = 0f

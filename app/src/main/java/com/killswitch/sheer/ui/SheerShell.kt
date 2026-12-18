@@ -1,5 +1,14 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.glass.LiquidButton
+import com.kyant.backdrop.Backdrop
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -229,11 +238,36 @@ fun SheerShell(browser: Browser, jump: Int) {
 
         dialog?.let { (t, m) -> NoticeDialog(barBackdrop, t, m) { dialog = null } }
         if (UiPrefs.barsHidden && !UiPrefs.fullscreen && shown == 0) BarsHandle(barsTop)
+        UndoPill(browser, barBackdrop)
         if (UiPrefs.quickMenu) QuickMenu(browser, barBackdrop)
         if (UiPrefs.sitePanel) SitePanel(browser, barBackdrop)
         UiPrefs.library?.let { w -> key(w) { LibraryScreen(browser, w, barBackdrop) } }
         Extensions.popup?.let { p -> key(p) { ExtensionPopupSheet(barBackdrop, p) } }
         PageAsks.current?.let { ask -> key(ask) { AskDialog(barBackdrop, ask) } }
+    }
+}
+
+/** After a tab is closed from the tab list: a glass pill that brings it back, gone after a few seconds. */
+@Composable
+private fun BoxScope.UndoPill(browser: Browser, backdrop: Backdrop) {
+    val offer = browser.undoOffer
+    LaunchedEffect(offer) {
+        if (offer != null) {
+            delay(5000)
+            if (browser.undoOffer === offer) browser.undoOffer = null
+        }
+    }
+    AnimatedVisibility(
+        visible = offer != null,
+        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 100.dp),
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+    ) {
+        LiquidButton({ browser.reopenClosed() }, backdrop, height = 44.dp, horizontalPadding = 20.dp) {
+            BasicText("Tab closed", style = tsg(14f, Aura.Text, FontWeight.Bold))
+            Spacer(Modifier.width(14.dp))
+            BasicText("Undo", style = tsg(14f, Aura.AccentText, FontWeight.ExtraBold))
+        }
     }
 }
 

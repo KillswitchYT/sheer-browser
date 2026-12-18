@@ -1,5 +1,8 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.DefaultBrowser
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -602,7 +605,14 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
     var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
     var home by remember { mutableStateOf(Settings.homepage(ctx)) }
     var banners by remember { mutableStateOf(Settings.cookieBanners(ctx)) }
+    var held by remember { mutableStateOf(DefaultBrowser.held(ctx)) }
+    val askDefault = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { held = DefaultBrowser.held(ctx) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "browse", "Default browser") {
+            LinkRow(Ic.World, if (held) "Sheer is your default browser" else "Make Sheer your default browser", true) {
+                if (!held) DefaultBrowser.request(ctx)?.let { askDefault.launch(it) }
+            }
+        }
         Group(0, seen, "browse", "Pages and video") {
             ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
             ToggleRow("Picture in picture", "A fullscreen video keeps playing in a small window when you leave Sheer.", pipOn, false) { pipOn = it; Settings.flag(ctx, "pip", it) }
@@ -658,7 +668,7 @@ private fun ClearPage(browser: Browser, seen: MutableSet<Any>) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "clear", null) {
             val gc = { Gecko.runtime(ctx).storageController }
-            ClearRow("Clear history", "Every page in the History tab.", true) { History.clear(ctx) }
+            ClearRow("Clear history", "Every page in the History tab, and the list of closed tabs.", true) { History.clear(ctx); browser.forgetClosed() }
             ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
                 gc().clearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
             }

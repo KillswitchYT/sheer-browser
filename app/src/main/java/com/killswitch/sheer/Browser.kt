@@ -87,6 +87,13 @@ class Browser(private val app: Context) {
     var selectedId by mutableIntStateOf(-1)
     /** Trackers the engine has stopped, all time. Private tabs are not counted. */
     var blocked by mutableIntStateOf(Settings.str(app, "blocked").toIntOrNull() ?: 0)
+
+    /** A tab that was closed: enough to bring it back the way it was. Kept in memory only, never written to disk. */
+    class ClosedTab(val url: String, val title: String, val live: GeckoSession.SessionState?, val desktop: Boolean)
+    private val closedStack = ArrayList<ClosedTab>()
+    var closedCount by mutableIntStateOf(0)
+    /** Set when a tab was just closed from the tab list: the shell offers "Undo" for a few seconds. */
+    var undoOffer by mutableStateOf<ClosedTab?>(null)
     private var nextId = 1
 
     /** True while the app is on screen. Set by the activity. A page process that stops while the app is away is not a crash. */
@@ -401,10 +408,17 @@ class Browser(private val app: Context) {
         tabs.filter { isInactive(it, now) }.map { it.id }.forEach { close(it) }
     }
 
-    fun close(id: Int) {
+    fun close(id: Int, offerUndo: Boolean = false) {
         val i = tabs.indexOfFirst { it.id == id }
         if (i < 0) return
         val t = tabs.removeAt(i)
+        if (!t.incognito && UrlInput.isWeb(t.url)) {
+            val c = ClosedTab(t.url, t.title, t.live, t.desktop)
+            closedStack.add(c)
+            if (closedStack.size > 10) closedStack.removeAt(0)
+            closedCount = closedStack.size
+            if (offerUndo) undoOffer = c
+        }
         dispose(t)
         if (tabs.isEmpty()) {
             val n = BTab(nextId++, "", "")
@@ -416,6 +430,29 @@ class Browser(private val app: Context) {
             showCurrent()
         }
         scheduleSave()
+    }
+
+    /** Brings back the tab closed last, with its back list and scroll position. */
+    fun reopenClosed(): Boolean {
+        if (closedStack.isEmpty()) return false
+        val c = closedStack.removeAt(closedStack.size - 1)
+        closedCount = closedStack.size
+        undoOffer = null
+        val t = BTab(nextId++, c.url, c.title)
+        t.live = c.live
+        t.desktop = c.desktop
+        tabs.add(t)
+        selectedId = t.id
+        ensure(t)
+        scheduleSave()
+        return true
+    }
+
+    /** Forgets the closed tabs (Clear history does this). */
+    fun forgetClosed() {
+        closedStack.clear()
+        closedCount = 0
+        undoOffer = null
     }
 
     private fun dispose(t: BTab) {

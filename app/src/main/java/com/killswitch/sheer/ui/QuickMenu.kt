@@ -180,6 +180,7 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
                         MenuRow(Ic.File, "Reader view", hasPage && tab?.incognito != true, plain = true) { close { browser.readerView() } }
                         MenuRow(Ic.Star, "Save to reading list", hasPage && tab?.incognito != true, plain = true) { close { browser.readerView(save = true) } }
                         MenuRow(Ic.Clock, "Reading list", true, plain = true) { close { browser.openToolPage("readinglist.html") } }
+                        MenuRow(Ic.Clock, "Reopen closed tab", browser.closedCount > 0, plain = true) { close { browser.reopenClosed() } }
                         MenuRow(Ic.Search, "Scan a QR code", true, plain = true) { close { browser.openToolPage("scan.html") } }
                         MenuRow(Ic.File, "Print or save as PDF", hasPage, plain = true) { close { browser.printPage() } }
                         MenuRow(Ic.Share, "Copy link", hasPage, plain = true) { close { tab?.url?.let { browser.copy(it, "Link") } } }

@@ -167,7 +167,7 @@ private fun TabRow(browser: Browser, t: BTab, indent: Boolean, seen: MutableSet<
                 style = ts(13f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(Modifier.pressable { browser.close(t.id) }.padding(14.dp)) {
+        Box(Modifier.pressable { browser.close(t.id, offerUndo = true) }.padding(14.dp)) {
             Icon(Ic.Close, Aura.Muted, Modifier.size(18.dp))
         }
     }
@@ -222,7 +222,7 @@ private fun tabMenu(browser: Browser, t: BTab) {
                 id.startsWith("to:") -> browser.setGroup(t.id, id.substring(3).toIntOrNull() ?: 0)
                 id == "new" -> askGroupName(browser, null) { g -> browser.setGroup(t.id, g.id) }
                 id == "out" -> browser.setGroup(t.id, 0)
-                id == "close" -> browser.close(t.id)
+                id == "close" -> browser.close(t.id, offerUndo = true)
                 else -> {}
             }
         },

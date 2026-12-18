@@ -1,5 +1,9 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.Settings
+import com.killswitch.sheer.DefaultBrowser
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -78,6 +82,9 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
     val jumpTitle = other?.title ?: recent?.title
 
     var expanded by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(DefaultBrowser.held(ctx)) }
+    var asked by remember { mutableStateOf(Settings.defaultAsked(ctx)) }
+    val askDefault = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { held = DefaultBrowser.held(ctx) }
     Column(
         Modifier.fillMaxSize()
             // Two soft terracotta lights, so the glass bars have something to bend.
@@ -98,6 +105,21 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
             }
         }
         Spacer(Modifier.height(22.dp))
+        if (!held && !asked) {
+            Row(
+                Modifier.fillMaxWidth().staggerIn(1).background(Aura.overlay(.07f), RoundedCornerShape(24.dp)).padding(start = 18.dp, top = 4.dp, bottom = 4.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText("Open links from other apps in Sheer", Modifier.weight(1f), style = ts(14f, weight = FontWeight.Bold))
+                Box(Modifier.pressable { Settings.flag(ctx, "defask", true); asked = true; DefaultBrowser.request(ctx)?.let { askDefault.launch(it) } }.padding(12.dp)) {
+                    BasicText("Set", style = ts(14f, Aura.AccentText, FontWeight.ExtraBold))
+                }
+                Box(Modifier.pressable { Settings.flag(ctx, "defask", true); asked = true }.padding(12.dp)) {
+                    BasicText("Not now", style = ts(14f, Aura.Muted, FontWeight.Bold))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         if (jumpUrl != null) {
             val host = UrlInput.host(jumpUrl)
             Row(

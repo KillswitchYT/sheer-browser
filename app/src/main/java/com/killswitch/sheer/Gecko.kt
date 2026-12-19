@@ -42,6 +42,9 @@ object Gecko {
             .automaticFontSizeAdjustment(Settings.autoText(app))
         // A chosen size only matters when the page text does not follow Android.
         if (!Settings.autoText(app)) settings.fontSizeFactor(Settings.textPercent(app) / 100f)
+        if (Settings.forceZoom(app)) settings.forceUserScalableEnabled(true)
+        Langs.list(Settings.siteLanguage(app)).takeIf { it.isNotEmpty() }?.let { settings.locales(it.toTypedArray()) }
+        Dns.of(Settings.dns(app))?.let { settings.trustedRecursiveResolverMode(2).trustedRecursiveResolverUri(it.uri) }
         return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage; it.webNotificationDelegate = SiteNotifications.attach(app) }
     }
 
@@ -78,6 +81,27 @@ object Gecko {
         val auto = Settings.autoText(c)
         s.setAutomaticFontSizeAdjustment(auto)
         if (!auto) s.setFontSizeFactor(Settings.textPercent(c) / 100f)
+    }
+
+    /** "Allow zoom on every page": a page opened after this follows it. */
+    fun applyForceZoom(c: Context) { runtime(c).settings.setForceUserScalableEnabled(Settings.forceZoom(c)) }
+
+    /** "Website language": sent to sites as the language the owner wants. */
+    fun applyLanguage(c: Context) {
+        val l = Langs.list(Settings.siteLanguage(c))
+        runtime(c).settings.setLocales(if (l.isEmpty()) arrayOf(java.util.Locale.getDefault().toLanguageTag()) else l.toTypedArray())
+    }
+
+    /** The DNS provider: new connections use it. Off means the network's own DNS. */
+    fun applyDns(c: Context) {
+        val s = runtime(c).settings
+        val d = Dns.of(Settings.dns(c))
+        if (d == null) {
+            s.setTrustedRecursiveResolverMode(0)
+        } else {
+            s.setTrustedRecursiveResolverUri(d.uri)
+            s.setTrustedRecursiveResolverMode(2)
+        }
     }
 
     fun applyColorScheme(c: Context) { runtime(c).settings.setPreferredColorScheme(colorScheme(c)) }

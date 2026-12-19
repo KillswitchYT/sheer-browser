@@ -119,6 +119,61 @@ function scan(body, vis) {
   c = clean('<p>' + 'x'.repeat(100000) + '</p>');
   check('a very long paragraph passes through', c.textContent.length === 100000);
   check('safeUrl allows only http and https', ReaderClean.safeUrl('https://a.b') && ReaderClean.safeUrl('HTTP://a.b') && !ReaderClean.safeUrl('ftp://a.b') && !ReaderClean.safeUrl('javascript:1') && !ReaderClean.safeUrl('') && !ReaderClean.safeUrl(null));
+
+  // ---- custom CSS: which rules apply to a page
+  const Css = require(dir + 'cssmatch.js');
+  check('a site matches itself and its subdomains', Css.matchSite('example.com', 'https://example.com/a') && Css.matchSite('example.com', 'https://www.example.com/') && Css.matchSite('*.example.com', 'http://a.b.example.com/x'));
+  check('a similar name does not match', !Css.matchSite('example.com', 'https://notexample.com/') && !Css.matchSite('example.com', 'https://example.com.evil.net/') && !Css.matchSite('example.com', 'https://example.org/'));
+  check('a path narrows it', Css.matchSite('example.com/forum', 'https://example.com/forum/t/1') && !Css.matchSite('example.com/forum', 'https://example.com/shop') && Css.matchSite('example.com/forum*', 'https://example.com/Forum/x'));
+  check('a star matches every web page and nothing else', Css.matchSite('*', 'https://a.b/') && !Css.matchSite('*', 'about:blank') && !Css.matchSite('*', 'moz-extension://x/y.html') && !Css.matchSite('*', 'file:///a'));
+  check('an empty or odd pattern matches nothing', !Css.matchSite('', 'https://a.b/') && !Css.matchSite('   ', 'https://a.b/') && !Css.matchSite('exa mple.com', 'https://a.b/') && !Css.matchSite('example.com', 'not a url'));
+  check('a scheme and a port in the pattern are ignored', Css.matchSite('https://example.com:8080', 'http://example.com/'));
+  const st = { enabled: true, rules: [{ pattern: 'example.com', css: 'a{color:red}' }, { pattern: '*', css: 'b{margin:0}', enabled: false }, { pattern: 'other.net', css: 'x{}' }, { pattern: '*.example.com', css: 'i{}' }, { pattern: 'example.com', css: '' }] };
+  check('cssFor joins the matching enabled rules in order', Css.cssFor(st, 'https://www.example.com/') === 'a{color:red}\ni{}');
+  check('cssFor gives nothing when switched off or empty', Css.cssFor({ enabled: false, rules: st.rules }, 'https://example.com/') === '' && Css.cssFor(null, 'https://example.com/') === '' && Css.cssFor({ rules: 5 }, 'https://example.com/') === '');
+
+  // ---- custom CSS: the page where the rules are written
+  const fs = require('fs');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function stylesPage(initial, search) {
+    const dom = new JSDOM(fs.readFileSync(dir + 'styles.html', 'utf8'), { runScripts: 'outside-only', url: 'https://ext.test/styles.html' + (search || '') });
+    const store = initial ? { sheerCss: initial } : {};
+    dom.window.browser = { storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); } } } };
+    dom.window.SheerCss = Css;
+    dom.window.scrollTo = () => {};
+    dom.window.eval(fs.readFileSync(dir + 'styles.js', 'utf8'));
+    await wait(30);
+    const doc = dom.window.document;
+    const $ = (id) => doc.getElementById(id);
+    const click = async (el) => { el.dispatchEvent(new dom.window.Event('click', { bubbles: true })); await wait(30); };
+    return { dom, store, doc, $, click };
+  }
+  {
+    const pg = await stylesPage(null);
+    check('styles page: empty at first, switch on', /No rules yet/.test(pg.$('list').textContent) && pg.$('master').checked);
+    await pg.click(pg.$('add'));
+    check('styles page: Add opens the editor', !pg.$('editor').hidden && pg.$('home').hidden && pg.$('del').hidden);
+    await pg.click(pg.$('save'));
+    check('styles page: a rule without a site is not saved', !pg.$('editor').hidden && !pg.store.sheerCss && /site/i.test(pg.$('toast').textContent));
+    pg.$('name').value = 'Hide the sidebar'; pg.$('pattern').value = 'example.com'; pg.$('css').value = '.side { display: none !important; }';
+    await pg.click(pg.$('save'));
+    const r0 = pg.store.sheerCss && pg.store.sheerCss.rules[0];
+    check('styles page: Save stores the rule and shows the list', r0 && r0.name === 'Hide the sidebar' && r0.pattern === 'example.com' && r0.css.indexOf('.side') === 0 && r0.enabled === true && pg.$('editor').hidden && pg.doc.querySelectorAll('.rule').length === 1);
+    const sw = pg.doc.querySelector('.rule input'); sw.checked = false; sw.dispatchEvent(new pg.dom.window.Event('change', { bubbles: true })); await wait(30);
+    check('styles page: the switch on a rule turns it off', pg.store.sheerCss.rules[0].enabled === false);
+    pg.$('master').checked = false; pg.$('master').dispatchEvent(new pg.dom.window.Event('change', { bubbles: true })); await wait(30);
+    check('styles page: the main switch turns everything off', pg.store.sheerCss.enabled === false);
+    await pg.click(pg.doc.querySelector('.rule .t'));
+    check('styles page: a rule opens for editing with its text', !pg.$('editor').hidden && pg.$('pattern').value === 'example.com' && !pg.$('del').hidden);
+    await pg.click(pg.$('del'));
+    check('styles page: Delete removes it', pg.store.sheerCss.rules.length === 0 && pg.$('home').hidden === false);
+  }
+  {
+    const pg = await stylesPage({ enabled: true, rules: [{ id: 'a', name: 'n', pattern: 'foo.com', css: 'p{}', enabled: true }] }, '?site=foo.com');
+    check('styles page: ?site= opens the rule that already has that site', !pg.$('editor').hidden && pg.$('css').value === 'p{}' && !pg.$('del').hidden);
+    const q = await stylesPage(null, '?site=new.example');
+    check('styles page: ?site= for a new site opens an empty rule with the site filled in', !q.$('editor').hidden && q.$('pattern').value === 'new.example' && q.$('css').value === '' && q.$('del').hidden);
+  }
   console.log(n + ' checks, ' + (n - bad) + ' passed' + (bad ? ', ' + bad + ' FAILED' : ' - ALL PASSED'));
   process.exit(bad ? 1 : 0);
 })();

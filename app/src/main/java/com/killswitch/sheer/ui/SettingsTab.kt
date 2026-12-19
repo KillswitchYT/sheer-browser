@@ -1,5 +1,9 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.Langs
+import com.killswitch.sheer.Dns
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
 import com.killswitch.sheer.DefaultBrowser
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -284,23 +288,35 @@ private fun Group(index: Int, seen: MutableSet<Any>, key: String, label: String?
 
 /** One row of the hub: an accent tile with the icon, the name, one live line about its state, and a chevron. */
 @Composable
-private fun HubRow(page: SetPage, summary: String, index: Int, seen: MutableSet<Any>, onClick: () -> Unit) {
-    if (UiPrefs.unslop) {
-        // The quiet design: a plain list on the ground, no card and no tinted icon square.
-        Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("hub-${page.name}"))) {
-            Row(Modifier.fillMaxWidth().pressable(onClick).padding(horizontal = 4.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(page.icon, Aura.Muted, Modifier.size(24.dp))
-                Spacer(Modifier.size(16.dp))
-                Column(Modifier.weight(1f)) {
-                    BasicText(page.title, style = ts(17f), maxLines = 1)
-                    BasicText(summary, style = ts(13f, Aura.Muted), maxLines = 1)
-                }
-                Icon(Ic.Chevron, Aura.Muted, Modifier.size(18.dp))
-            }
-            Box(Modifier.fillMaxWidth().padding(start = 44.dp).height(1.dp).background(Aura.overlay(.08f)))
+private fun SettingsSearchBox(query: String, onChange: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Aura.overlay(.10f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ic.Search, Aura.Muted, Modifier.size(18.dp))
+        Spacer(Modifier.size(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) BasicText("Search settings", style = ts(16f, Aura.Muted))
+            BasicTextField(query, onChange, Modifier.fillMaxWidth(), singleLine = true, textStyle = ts(16f), cursorBrush = SolidColor(Aura.Accent))
         }
-        return
+        if (query.isNotEmpty()) {
+            Box(Modifier.pressable { onChange("") }.padding(4.dp)) { Icon(Ic.Close, Aura.Muted, Modifier.size(16.dp)) }
+        }
     }
+}
+
+/** One match: what the setting is called, and which page it is on. A tap opens that page. */
+@Composable
+private fun SearchHitRow(h: SettingsHit, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().pressable(onClick).background(Aura.overlay(.06f), RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        BasicText(h.title, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val line = if (h.title == h.pageTitle) h.sub else h.pageTitle + (if (h.sub.isNotEmpty()) "  ·  " + h.sub else "")
+        BasicText(line, style = ts(13f, Aura.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HubRow(page: SetPage, summary: String, index: Int, seen: MutableSet<Any>, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("hub-${page.name}"))) {
         LiquidPanel(
             glassBackdrop(), Modifier.fillMaxWidth().pressable(onClick), overScene = true,
@@ -346,13 +362,7 @@ private fun AppearancePage(seen: MutableSet<Any>) {
     var frosted by remember { mutableStateOf(UiPrefs.frosted) }
     var autoText by remember { mutableStateOf(Settings.autoText(ctx)) }
     var pct by remember { mutableIntStateOf(Settings.textPercent(ctx)) }
-    var unslop by remember { mutableStateOf(UiPrefs.unslop) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Group(0, seen, "look", "Design") {
-            ToggleRow("Unslop design", "Flat graphite surfaces, one type weight, plain text actions and the accent kept for the main action and the selection. Switch it off for the original look.", unslop, true) {
-                unslop = it; Settings.flag(ctx, "unslop", it); UiPrefs.unslop = it
-            }
-        }
         Group(0, seen, "look", "Theme") {
             THEMES.forEachIndexed { i, name ->
                 Choice(name, null, theme == i, i == 0) {
@@ -408,7 +418,7 @@ private fun TextSizeRow(pct: Int, onChange: (Int) -> Unit) {
             BasicText("The quick brown fox jumps over the lazy dog.", style = ts(sample.coerceIn(8f, 40f)))
         }
         if (pct != 100) {
-            BasicText("Back to 100%", Modifier.padding(top = 6.dp).pressable { onChange(100) }.padding(vertical = 6.dp), style = ts(14f, Aura.Link, FontWeight.Bold))
+            BasicText("Back to 100%", Modifier.padding(top = 6.dp).pressable { onChange(100) }.padding(vertical = 6.dp), style = ts(14f, Aura.AccentText, FontWeight.Bold))
         }
     }
 }
@@ -531,6 +541,7 @@ private fun PrivacyPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
     var safe by remember { mutableStateOf(Settings.safeBrowsing(ctx)) }
     var privLock by remember { mutableStateOf(Settings.privateLock(ctx)) }
+    var dns by remember { mutableStateOf(Settings.dns(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "priv", "Mode") {
             Choice("Private", "Trackers blocked, secure pages only, translation on this phone, passwords in Bitwarden.", Privacy.mode == Privacy.PRIVATE, true) { Privacy.choose(ctx, Privacy.PRIVATE) }
@@ -595,6 +606,11 @@ private fun PrivacyPage(seen: MutableSet<Any>) {
                 safe = it; Settings.flag(ctx, "sb", it); Gecko.applySafeBrowsing(ctx)
             }
         }
+        Group(3, seen, "priv", "DNS provider") {
+            Dns.ALL.forEachIndexed { i, d ->
+                Choice(d.name, d.sub, dns == d.key, i == 0) { dns = d.key; Settings.setStr(ctx, "dns", d.key); Gecko.applyDns(ctx) }
+            }
+        }
     }
 }
 
@@ -620,8 +636,10 @@ private fun SearchPage(seen: MutableSet<Any>) {
 }
 
 @Composable
-private fun BrowsingPage(seen: MutableSet<Any>) {
+private fun BrowsingPage(browser: Browser, seen: MutableSet<Any>, onOpenBrowse: () -> Unit) {
     val ctx = LocalContext.current
+    var zoomOn by remember { mutableStateOf(Settings.forceZoom(ctx)) }
+    var lang by remember { mutableStateOf(Settings.siteLanguage(ctx)) }
     var pullOn by remember { mutableStateOf(Settings.pullRefresh(ctx)) }
     var pipOn by remember { mutableStateOf(Settings.pip(ctx)) }
     var linkApps by remember { mutableIntStateOf(Settings.linkApps(ctx)) }
@@ -638,6 +656,9 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
         Group(0, seen, "browse", "Pages and video") {
             ToggleRow("Pull down to refresh", "Drag a page down from its top to reload it.", pullOn, true) { pullOn = it; Settings.flag(ctx, "pullr", it) }
             ToggleRow("Picture in picture", "A fullscreen video keeps playing in a small window when you leave Sheer.", pipOn, false) { pipOn = it; Settings.flag(ctx, "pip", it) }
+            ToggleRow("Allow zoom on every page", "Pinch to zoom even where a page tries to block it. Reload a page to see the change.", zoomOn, false) {
+                zoomOn = it; Settings.flag(ctx, "fzoom", it); Gecko.applyForceZoom(ctx)
+            }
         }
         Group(1, seen, "browse", "Links to other apps") {
             Choice("Ask before opening other apps", "Mail, phone, maps and app links ask first. Recommended.", linkApps == 0, true) { linkApps = 0; Settings.setInt(ctx, "linkapps", 0) }
@@ -655,6 +676,26 @@ private fun BrowsingPage(seen: MutableSet<Any>) {
             Choice("Sheer start page", "New tabs open Sheer's own start page. Private tabs always do.", home.isEmpty(), true) { home = ""; Settings.setStr(ctx, "home", "") }
             Choice("A page I choose", if (home.isEmpty()) "New tabs open the address you type." else "$home. Tap to change it.", home.isNotEmpty(), false) {
                 askHome(home) { home = it; Settings.setStr(ctx, "home", it) }
+            }
+        }
+        Group(3, seen, "browse", "Website language") {
+            PlainAction("Preferred language", "${Langs.nameOf(lang)}. Sent to every site as the language you want its pages in. Pages you open next use it.") {
+                PageAsks.show(
+                    Ask("Website language", "", "OK", "Cancel", choices = Langs.ALL.map { Choice(it.tag.ifEmpty { "-" }, it.name) }) { yes, _, picked ->
+                        val id = if (yes && picked.isNotEmpty()) picked[0] else ""
+                        if (id.isNotEmpty()) {
+                            lang = if (id == "-") "" else id
+                            Settings.setStr(ctx, "lang", lang)
+                            Gecko.applyLanguage(ctx)
+                        }
+                    },
+                )
+            }
+        }
+        Group(3, seen, "browse", "Custom CSS") {
+            PlainAction("Custom CSS", "Style any site with your own CSS. A rule applies as the page loads, and right away on pages that are already open.") {
+                browser.openToolPage("styles.html")
+                onOpenBrowse()
             }
         }
         Group(3, seen, "browse", "Home screen") {
@@ -898,10 +939,12 @@ private fun summaryOf(page: SetPage): String {
 @Composable
 fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, active: Boolean, onNotice: (String, String) -> Unit, onOpenBrowse: () -> Unit) {
     var openName by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
     val open = SetPage.values().firstOrNull { it.name == openName }
     var shown by remember { mutableStateOf(SetPage.APPEARANCE) }   // the page that stays on screen while it slides away
     if (open != null) shown = open
     BackHandler(enabled = active && open != null) { openName = null }
+    BackHandler(enabled = active && open == null && query.isNotEmpty()) { query = "" }
 
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -909,10 +952,17 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
             enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 6 },
             exit = fadeOut(tween(150)) + slideOutHorizontally(tween(220)) { -it / 6 },
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(if (UiPrefs.unslop) 0.dp else 12.dp)) {
-                item { Column(Modifier.staggerIn(0, seen.add("set-head")).padding(bottom = if (UiPrefs.unslop) 20.dp else 6.dp)) { PageTitle("Settings", "Kept on this phone only") } }
-                SetPage.values().forEachIndexed { i, p ->
-                    item(key = p.name) { HubRow(p, summaryOf(p), i + 1, seen) { openName = p.name } }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { Column(Modifier.staggerIn(0, seen.add("set-head")).padding(bottom = 6.dp)) { PageTitle("Settings", "Kept on this phone only") } }
+                item(key = "search") { SettingsSearchBox(query) { query = it } }
+                if (query.isBlank()) {
+                    SetPage.values().forEachIndexed { i, p ->
+                        item(key = p.name) { HubRow(p, summaryOf(p), i + 1, seen) { openName = p.name } }
+                    }
+                } else {
+                    val hits = SettingsSearch.find(query)
+                    if (hits.isEmpty()) item(key = "nohit") { BasicText("Nothing in Settings matches that.", Modifier.padding(horizontal = 4.dp, vertical = 12.dp), style = ts(15f, Aura.Muted)) }
+                    hits.forEach { h -> item(key = "hit-" + h.page + "/" + h.title) { SearchHitRow(h) { openName = h.page; query = "" } } }
                 }
             }
         }
@@ -930,7 +980,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.PASSWORDS -> PasswordsPage(seen)
                         SetPage.PRIVACY -> PrivacyPage(seen)
                         SetPage.SEARCH -> SearchPage(seen)
-                        SetPage.BROWSING -> BrowsingPage(seen)
+                        SetPage.BROWSING -> BrowsingPage(browser, seen, onOpenBrowse)
                         SetPage.SITES -> SitesPage(seen)
                         SetPage.DOWNLOADS -> DownloadsPage(seen)
                         SetPage.IMPORT -> Group(0, seen, "import", null) { ImportRows(browser) }
@@ -1022,7 +1072,7 @@ private fun SiteLine(title: String, sub: String, hairline: Boolean?, reset: (() 
         }
         if (reset != null) {
             Box(Modifier.pressable { reset() }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
-                BasicText("Reset", style = ts(14f, Aura.Link, FontWeight.Bold))
+                BasicText("Reset", style = ts(14f, Aura.AccentText, FontWeight.Bold))
             }
         }
     }

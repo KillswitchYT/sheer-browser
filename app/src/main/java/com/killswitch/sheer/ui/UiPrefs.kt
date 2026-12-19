@@ -28,9 +28,6 @@ object UiPrefs {
      *  Off is the clear glass: no blur, almost no tint, the page bends at the rim. */
     var frosted by mutableStateOf(false)
 
-    /** The quiet design: one graphite ramp, flat ground, one type weight, the accent only for the main action and the selection. */
-    var unslop by mutableStateOf(true)
-
     /** Calm glass: while a page is moving under the bars, the glass skips bending it and brings the bend back when the page rests. */
     var calmGlass by mutableStateOf(false)
 

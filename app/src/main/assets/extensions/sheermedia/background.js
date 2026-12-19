@@ -116,3 +116,52 @@ browser.runtime.onMessage.addListener(function (m, sender) {
   }
   return undefined;
 });
+
+// ---- Custom CSS ----
+// The rules written on the Custom CSS page go onto pages as a user style sheet, the way an add-on like Stylus does it: no page script can see
+// it or stop it, and a page's content security policy does not apply. A page that is already open gets a change without a reload.
+var cssState = { enabled: true, rules: [] };
+var cssFrames = new Map(); // "tab:frame" -> { tab, url, css } for every frame this script has seen
+
+function cssKey(tab, frame) { return tab + ':' + frame; }
+
+function cssApply(tab, frame) {
+  var key = cssKey(tab, frame), rec = cssFrames.get(key);
+  if (!rec) return;
+  var css = SheerCss.cssFor(cssState, rec.url);
+  if (css === rec.css) return;
+  var old = rec.css;
+  rec.css = css;
+  var drop = old ? browser.tabs.removeCSS(tab, { code: old, cssOrigin: 'user', frameId: frame }).catch(function () {}) : Promise.resolve();
+  drop.then(function () {
+    if (!css) return undefined;
+    return browser.tabs.insertCSS(tab, { code: css, cssOrigin: 'user', frameId: frame, runAt: 'document_start', matchAboutBlank: false })
+      .catch(function () { rec.css = ''; });
+  });
+}
+
+browser.webNavigation.onCommitted.addListener(function (d) {
+  if (d.frameId === 0) {
+    // A new page in the tab: whatever was inserted into the old page is gone with it.
+    cssFrames.forEach(function (rec, key) { if (rec.tab === d.tabId) cssFrames.delete(key); });
+  }
+  cssFrames.set(cssKey(d.tabId, d.frameId), { tab: d.tabId, url: d.url, css: '' });
+  cssApply(d.tabId, d.frameId);
+}, { url: [{ schemes: ['http', 'https'] }] });
+
+if (browser.tabs.onRemoved) {
+  browser.tabs.onRemoved.addListener(function (tab) {
+    cssFrames.forEach(function (rec, key) { if (rec.tab === tab) cssFrames.delete(key); });
+  });
+}
+
+browser.storage.local.get('sheerCss').then(function (r) {
+  if (r.sheerCss && Array.isArray(r.sheerCss.rules)) cssState = r.sheerCss;
+  // Pages committed before the rules were read get them now.
+  cssFrames.forEach(function (rec, key) { cssApply(rec.tab, Number(key.split(':')[1])); });
+});
+browser.storage.onChanged.addListener(function (changes, area) {
+  if (area !== 'local' || !changes.sheerCss) return;
+  cssState = changes.sheerCss.newValue && Array.isArray(changes.sheerCss.newValue.rules) ? changes.sheerCss.newValue : { enabled: true, rules: [] };
+  cssFrames.forEach(function (rec, key) { cssApply(rec.tab, Number(key.split(':')[1])); });
+});

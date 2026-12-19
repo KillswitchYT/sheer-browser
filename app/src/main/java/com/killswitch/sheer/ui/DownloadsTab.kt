@@ -128,7 +128,7 @@ private fun PartsHeader(job: PartsJob, browser: Browser, ctx: Context, modifier:
     val all = if (going) "Pause all" else "Resume all"
     Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.Download, Aura.Glyph, Modifier.size(26.dp))
+            Icon(Ic.Download, Aura.AccentText, Modifier.size(26.dp))
             Spacer(Modifier.size(14.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(job.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -142,7 +142,7 @@ private fun PartsHeader(job: PartsJob, browser: Browser, ctx: Context, modifier:
             Modifier.semantics { contentDescription = all }
                 .pressable { if (going) PartsRunner.pauseAll(ctx, job) else PartsRunner.resumeAll(browser, ctx, job) }
                 .padding(horizontal = 12.dp, vertical = 14.dp),
-        ) { BasicText(all, style = ts(14f, Aura.Link, FontWeight.Bold)) }
+        ) { BasicText(all, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
         Box(
             Modifier.semantics { contentDescription = "Remove this download" }.pressable {
                 PageAsks.show(
@@ -189,7 +189,7 @@ private fun WholeRow(job: PartsJob, browser: Browser, ctx: Context, onOpen: () -
     }
     Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (failed) Ic.Alert else Ic.Download, if (failed) Aura.Rose else Aura.Glyph, Modifier.size(26.dp))
+            Icon(if (failed) Ic.Alert else Ic.Download, if (failed) Aura.Rose else Aura.AccentText, Modifier.size(26.dp))
             Spacer(Modifier.size(14.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(job.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -197,7 +197,7 @@ private fun WholeRow(job: PartsJob, browser: Browser, ctx: Context, onOpen: () -
                 ProgressLine(have.toFloat() / p.length)
                 Spacer(Modifier.height(6.dp))
                 BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
-                if (failed || p.paused) TextAction("Refresh link", { refreshLink(browser, job, onOpen) }, Aura.Link)
+                if (failed || p.paused) TextAction("Refresh link", { refreshLink(browser, job, onOpen) }, Aura.AccentText)
             }
         }
         if (action.isNotEmpty()) {
@@ -205,7 +205,7 @@ private fun WholeRow(job: PartsJob, browser: Browser, ctx: Context, onOpen: () -
                 Modifier.semantics { contentDescription = action }
                     .pressable { if (action == "Pause") PartsRunner.pause(ctx, p) else PartsRunner.resume(browser, ctx, p) }
                     .padding(horizontal = 12.dp, vertical = 14.dp),
-            ) { BasicText(action, style = ts(14f, Aura.Link, FontWeight.Bold)) }
+            ) { BasicText(action, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
         }
         Box(
             Modifier.semantics { contentDescription = "Remove this download" }.pressable {
@@ -252,7 +252,7 @@ private fun PartRow(p: PartRun, browser: Browser, ctx: Context, onOpen: () -> Un
                 ProgressLine(have.toFloat() / p.length)
                 Spacer(Modifier.height(5.dp))
                 BasicText(status, style = ts(13f, if (failed) Aura.Rose else Aura.Muted), maxLines = if (failed) 4 else 2, overflow = TextOverflow.Ellipsis)
-                if (failed) TextAction("Refresh link", { refreshLink(browser, p.job, onOpen) }, Aura.Link)
+                if (failed) TextAction("Refresh link", { refreshLink(browser, p.job, onOpen) }, Aura.AccentText)
             }
         }
         if (action.isNotEmpty()) {
@@ -260,7 +260,7 @@ private fun PartRow(p: PartRun, browser: Browser, ctx: Context, onOpen: () -> Un
                 Modifier.semantics { contentDescription = action }
                     .pressable { if (action == "Pause") PartsRunner.pause(ctx, p) else PartsRunner.resume(browser, ctx, p) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) { BasicText(action, style = ts(14f, Aura.Link, FontWeight.Bold)) }
+            ) { BasicText(action, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
         }
     }
 }
@@ -294,7 +294,7 @@ private fun TransferRow(t: Transfer, modifier: Modifier) {
     }
     Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (failed) Ic.Alert else if (finished) Ic.Check else Ic.Download, if (failed) Aura.Rose else Aura.Glyph, Modifier.size(26.dp))
+            Icon(if (failed) Ic.Alert else if (finished) Ic.Check else Ic.Download, if (failed) Aura.Rose else Aura.AccentText, Modifier.size(26.dp))
             Spacer(Modifier.size(14.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(t.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)

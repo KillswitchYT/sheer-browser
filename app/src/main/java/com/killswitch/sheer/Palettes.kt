@@ -25,18 +25,6 @@ object Palettes {
 
     private fun c(rgb: Int) = 0xFF000000.toInt() or rgb
 
-    /** The quiet design: the skill's graphite ramp, flat (no glow tints), the brand accent kept. The light accent is the terracotta of the dark one, darkened to 4.6 against white. */
-    val DARK_QUIET = P(
-        ink = c(0x141415), lift = c(0x141415), lift2 = c(0x141415), card = c(0x19191B), sheet = c(0x1F1F21),
-        text = c(0xEDEDED), muted = c(0xA1A1A6), accent = c(0xFFB07A), accentText = c(0xFFB07A), onAccent = c(0x1C1208),
-        mint = c(0x4CC38A), rose = c(0xE5484D),
-    )
-    val LIGHT_QUIET = P(
-        ink = c(0xFAFAFA), lift = c(0xFAFAFA), lift2 = c(0xFAFAFA), card = c(0xFFFFFF), sheet = c(0xFFFFFF),
-        text = c(0x171717), muted = c(0x525252), accent = c(0xC4502A), accentText = c(0xB4471F), onAccent = c(0xFFFFFF),
-        mint = c(0x16A34A), rose = c(0xDC2626),
-    )
-
     val DARK = P(
         ink = c(0x090B10), lift = c(0x1A2030), lift2 = c(0x121722), card = c(0x181D2A), sheet = c(0x151A26),
         text = c(0xECEEF3), muted = c(0x9AA0AE), accent = c(0xFFB07A), accentText = c(0xFFB07A), onAccent = c(0x1C1208),

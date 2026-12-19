@@ -550,6 +550,21 @@ fun main() {
     for ((h, n) in listOf("google.com" to "google", "en.wikipedia.org" to "wikipedia", "bbc.co.uk" to "bbc", "t.co" to "t", "localhost" to "localhost", "192.168.1.1" to "192.168.1.1"))
         check("site name of $h", UrlInput.siteName(h) == n)
 
+    // Settings search runs on the real index, which is read from SettingsTab.kt
+    val find = com.killswitch.sheer.ui.SettingsSearch::find
+    check("search: dns finds the DNS provider first", find("dns", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).firstOrNull()?.title == "DNS provider")
+    check("search: zoom finds its row on Pages and links", find("zoom", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).firstOrNull()?.page == "BROWSING")
+    check("search: every typed word has to match", find("picture zzzz", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).isEmpty())
+    check("search: nothing typed, nothing found", find("   ", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).isEmpty())
+    check("search: a page name finds the page", find("downloads", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).any { it.page == "DOWNLOADS" && it.title == it.pageTitle })
+    check("search: capitals do not matter", find("PASSWORDS", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).any { it.page == "PASSWORDS" })
+    check("search: css lands on Pages and links", find("css", com.killswitch.sheer.ui.SETTINGS_INDEX, 30).any { it.page == "BROWSING" })
+    check("search: no row twice", com.killswitch.sheer.ui.SETTINGS_INDEX.let { all -> all.map { it.page + "/" + it.title }.toSet().size == all.size })
+    check("dns: the default is no provider", com.killswitch.sheer.Dns.of("") == null && com.killswitch.sheer.Dns.of("nope") == null)
+    check("dns: providers are https and quad9 is there", com.killswitch.sheer.Dns.ALL.filter { it.key.isNotEmpty() }.all { it.uri.startsWith("https://") } && com.killswitch.sheer.Dns.of("quad9") != null)
+    check("langs: same as Android sends nothing, others add English", com.killswitch.sheer.Langs.list("").isEmpty() && com.killswitch.sheer.Langs.list("ar") == listOf("ar", "en-US") && com.killswitch.sheer.Langs.list("en-US") == listOf("en-US"))
+    check("langs: names, and an unknown tag reads as the default", com.killswitch.sheer.Langs.nameOf("") == "Same as Android" && com.killswitch.sheer.Langs.nameOf("ar").startsWith("Arabic") && com.killswitch.sheer.Langs.nameOf("xx") == "Same as Android")
+
     bwTests()
     dateTests()
     siteTests()

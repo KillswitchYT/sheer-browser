@@ -74,9 +74,9 @@ fun TabsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOpen:
                 PageTitle("Tabs", if (tabs.size == 1) "1 page open" else "${tabs.size} pages open")
                 Box(Modifier.padding(start = 4.dp)) { AccentPill("New tab", { browser.newTab(); onOpen() }) }
                 Row(Modifier.pressable { browser.newTab(incognito = true); onOpen() }.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Ic.Private, Aura.Glyph, Modifier.size(20.dp))
+                    Icon(Ic.Private, Aura.AccentText, Modifier.size(20.dp))
                     Spacer(Modifier.size(10.dp))
-                    BasicText("New private tab", style = ts(15f, Aura.Link, FontWeight.Bold))
+                    BasicText("New private tab", style = ts(15f, Aura.AccentText, FontWeight.Bold))
                 }
                 if (tabs.any { it.incognito }) {
                     Row(Modifier.pressable { browser.closePrivate() }.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +201,7 @@ private fun IdleHeader(browser: Browser, count: Int, open: Boolean, seen: Mutabl
             }
             Icon(Ic.Chevron, Aura.Muted, Modifier.size(14.dp).rotate(turn))
         }
-        Box(Modifier.pressable { browser.closeInactive() }.padding(14.dp)) { BasicText("Close all", style = ts(14f, Aura.Link, FontWeight.Bold)) }
+        Box(Modifier.pressable { browser.closeInactive() }.padding(14.dp)) { BasicText("Close all", style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
     }
 }
 
@@ -213,6 +213,8 @@ private fun tabMenu(browser: Browser, t: BTab) {
         rows.add(Choice("new", "Put in a new group"))
         if (t.group != 0) rows.add(Choice("out", "Take out of its group"))
     }
+    rows.add(Choice("dup", "Duplicate tab"))
+    if (browser.tabs.count { it.incognito == t.incognito } > 1) rows.add(Choice("others", "Close other tabs"))
     rows.add(Choice("close", "Close this tab"))
     val name = t.title.ifEmpty { UrlInput.host(t.url).ifEmpty { "Tab" } }
     PageAsks.show(
@@ -222,6 +224,8 @@ private fun tabMenu(browser: Browser, t: BTab) {
                 id.startsWith("to:") -> browser.setGroup(t.id, id.substring(3).toIntOrNull() ?: 0)
                 id == "new" -> askGroupName(browser, null) { g -> browser.setGroup(t.id, g.id) }
                 id == "out" -> browser.setGroup(t.id, 0)
+                id == "dup" -> browser.duplicate(t.id)
+                id == "others" -> browser.closeOthers(t.id)
                 id == "close" -> browser.close(t.id, offerUndo = true)
                 else -> {}
             }

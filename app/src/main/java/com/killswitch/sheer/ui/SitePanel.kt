@@ -166,7 +166,7 @@ fun SitePanel(browser: Browser, backdrop: Backdrop) {
                             change(SiteControl.TRACKING, if (on) 2 else 1) { it.trackingOff == !on }
                         }
                     }
-                    if (reload) BasicText("The page reloads when you close this.", style = ts(13f, Aura.Glyph), modifier = Modifier.padding(bottom = 6.dp))
+                    if (reload) BasicText("The page reloads when you close this.", style = ts(13f, Aura.AccentText), modifier = Modifier.padding(bottom = 6.dp))
                     BasicText("This site can use", Modifier.padding(top = 6.dp), style = ts(14f, Aura.Muted, FontWeight.Bold))
                     val engineOk = saved != null
                     PermRow("Location", null, saved?.location ?: SiteRules.ASK, engineOk) { s -> change(SiteControl.LOCATION, SiteRules.engineValue(s)) { it.location == s } }

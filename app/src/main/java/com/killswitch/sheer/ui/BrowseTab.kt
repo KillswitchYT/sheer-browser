@@ -334,7 +334,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                         Icon(Ic.Chevron, Aura.Text, Modifier.size(20.dp).graphicsLayer { rotationZ = 90f })
                     }
                     Box(Modifier.pressable { closeFind() }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp)) {
-                        BasicText("Done", style = tsg(14f, Aura.Link, FontWeight.Bold))
+                        BasicText("Done", style = tsg(14f, Aura.AccentText, FontWeight.Bold))
                     }
                 } else if (editing) {
                     Icon(Ic.Search, Aura.Muted, Modifier.size(18.dp))
@@ -350,7 +350,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
                         },
                     )
                     Box(Modifier.pressable { leaveEdit() }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp)) {
-                        BasicText("Cancel", style = tsg(14f, Aura.Link, FontWeight.Bold))
+                        BasicText("Cancel", style = tsg(14f, Aura.AccentText, FontWeight.Bold))
                     }
                 } else {
                     val host = UrlInput.host(tab?.url.orEmpty())

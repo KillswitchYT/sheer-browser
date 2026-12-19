@@ -450,6 +450,27 @@ class Browser(private val app: Context) {
         return true
     }
 
+    /** A copy of a tab right after it, with the same page and back list. The copy loads when it is opened. */
+    fun duplicate(id: Int) {
+        val i = tabs.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val t = tabs[i]
+        val n = BTab(nextId++, t.url, t.title, t.incognito)
+        n.live = t.live
+        n.desktop = t.desktop
+        n.group = t.group
+        tabs.add(i + 1, n)
+        scheduleSave()
+        toast("Tab duplicated")
+    }
+
+    /** Closes every other tab of the same kind (normal or private). Reopen closed tab brings them back one by one. */
+    fun closeOthers(id: Int) {
+        val keep = tabs.firstOrNull { it.id == id } ?: return
+        tabs.filter { it.id != id && it.incognito == keep.incognito }.forEach { close(it.id) }
+        select(id)
+    }
+
     /** Forgets the closed tabs (Clear history does this). */
     fun forgetClosed() {
         closedStack.clear()

@@ -1,5 +1,8 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.UrlInput
+import com.killswitch.sheer.HomeShortcut
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -99,6 +102,7 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
     }
     BackHandler { close() }
 
+    val ctx = LocalContext.current
     val tab = browser.current
     val session = tab?.session
     var marked by remember { mutableStateOf(false) }
@@ -184,6 +188,16 @@ fun QuickMenu(browser: Browser, backdrop: Backdrop) {
                         MenuRow(Ic.Search, "Scan a QR code", true, plain = true) { close { browser.openToolPage("scan.html") } }
                         MenuRow(Ic.File, "Print or save as PDF", hasPage, plain = true) { close { browser.printPage() } }
                         MenuRow(Ic.Share, "Copy link", hasPage, plain = true) { close { tab?.url?.let { browser.copy(it, "Link") } } }
+                        MenuRow(Ic.World, "Add to Home screen", hasPage && tab?.incognito != true && HomeShortcut.supported(ctx), plain = true) {
+                            close {
+                                tab?.let {
+                                    if (!HomeShortcut.add(ctx, it.url, it.title)) android.widget.Toast.makeText(ctx, "This launcher cannot add it from here.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        MenuRow(Ic.Setup, "Custom CSS for this site", hasPage && tab != null && UrlInput.isWeb(tab.url), plain = true) {
+                            close { tab?.let { browser.openToolPage("styles.html?site=" + UrlInput.host(it.url)) } }
+                        }
                     }
                 }
 

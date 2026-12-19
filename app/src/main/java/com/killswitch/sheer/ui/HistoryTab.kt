@@ -124,15 +124,15 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
                 if (showMarks && query.isBlank()) {
                     if (folder == 0) {
                         Row(Modifier.pressable { askFolder(ctx, null) }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Ic.Plus, Aura.Glyph, Modifier.size(18.dp))
+                            Icon(Ic.Plus, Aura.AccentText, Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
-                            BasicText("New folder", style = ts(15f, Aura.Link, FontWeight.Bold))
+                            BasicText("New folder", style = ts(15f, Aura.AccentText, FontWeight.Bold))
                         }
                     } else {
                         Row(Modifier.pressable { folder = 0 }.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Ic.Back, Aura.Glyph, Modifier.size(18.dp))
+                            Icon(Ic.Back, Aura.AccentText, Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
-                            BasicText("All bookmarks", style = ts(15f, Aura.Link, FontWeight.Bold), maxLines = 1)
+                            BasicText("All bookmarks", style = ts(15f, Aura.AccentText, FontWeight.Bold), maxLines = 1)
                             Spacer(Modifier.size(8.dp))
                             BasicText(folders.firstOrNull { it.id == folder }?.name.orEmpty(), style = ts(15f, Aura.Muted, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -148,7 +148,7 @@ fun HistoryTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOp
                 items(folders, key = { "folder-${it.id}" }) { f ->
                     Row(Modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).pressable { folder = f.id }.padding(vertical = 14.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Ic.File, Aura.Glyph, Modifier.size(20.dp))
+                            Icon(Ic.File, Aura.AccentText, Modifier.size(20.dp))
                             Spacer(Modifier.size(12.dp))
                             Column(Modifier.weight(1f)) {
                                 BasicText(f.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)

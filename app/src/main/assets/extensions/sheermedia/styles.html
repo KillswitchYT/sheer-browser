@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom CSS</title>
+<link rel="stylesheet" href="reader.css">
+<style>
+  body { padding-bottom: 40px; font-size: 17px; }
+  .lead { color: var(--muted); font-size: .85em; margin: 0 0 1.4em; }
+  .master, .rule { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 14px 4px; animation: rise .3s ease both; }
+  .master b, .rule .t { flex: 1; min-width: 0; font-weight: 700; }
+  .rule .t { display: block; text-align: left; border: 0; background: transparent; color: var(--fg); font: inherit; padding: 0; }
+  .rule .t small { display: block; font-weight: 400; color: var(--muted); font-size: .8em; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+  .btn { display: block; width: 100%; margin-top: 14px; border: 1px solid var(--line); }
+  .btn.main { background: var(--accent); color: var(--bg); border-color: transparent; }
+  .btn.danger { color: #e5484d; }
+  label.f { display: block; font-weight: 700; margin: 18px 0 6px; font-size: .85em; }
+  label.f span { display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
+  input[type=text], textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--fg); font: 16px system-ui, sans-serif; padding: 12px; }
+  textarea { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; min-height: 42vh; resize: vertical; tab-size: 2; white-space: pre; overflow: auto; }
+  .empty { color: var(--muted); padding: 14px 4px; border-top: 1px solid var(--line); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="home">
+    <h1>Custom CSS</h1>
+    <p class="lead">Style the sites you visit with your own CSS. A rule applies as a page loads, and right away on pages that are already open.</p>
+    <label class="master"><b>Use custom CSS</b><input type="checkbox" id="master"></label>
+    <div id="list"></div>
+    <button class="btn main" id="add">Add a rule</button>
+  </section>
+  <section id="editor" hidden>
+    <h1 id="etitle">New rule</h1>
+    <label class="f" for="name">Name</label>
+    <input type="text" id="name" maxlength="60" autocomplete="off" placeholder="Hide the sidebar">
+    <label class="f" for="pattern">Sites<span>A site and its subdomains, like example.com. Add a path to narrow it: example.com/forum. Use * for every site.</span></label>
+    <input type="text" id="pattern" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="example.com">
+    <label class="f" for="css">CSS</label>
+    <textarea id="css" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder=".sidebar { display: none !important; }"></textarea>
+    <button class="btn main" id="save">Save</button>
+    <button class="btn" id="cancel">Cancel</button>
+    <button class="btn danger" id="del">Delete this rule</button>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script src="styles.js"></script>
+</body>
+</html>

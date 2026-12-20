@@ -247,9 +247,10 @@ fun LiquidBottomTabs(
                     shape = { Capsule() },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
-                        // The icons and labels pass through this lens while the bubble is held. Frosted keeps it gentle and drops the colour
-                        // fringes, which is what made them smear.
-                        lens(5f.dp.toPx() * progress, 8f.dp.toPx() * progress)
+                        // The icons and labels pass through this lens while the bubble is held. Clear glass bends them and splits their colours at
+                        // the edge (the prism), with the amounts of Kyant's demo. Frosted keeps it gentle and drops the colour fringes, which smear text.
+                        if (frosted) lens(5f.dp.toPx() * progress, 8f.dp.toPx() * progress)
+                        else lens(10f.dp.toPx() * progress, 14f.dp.toPx() * progress, chromaticAberration = true)
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress

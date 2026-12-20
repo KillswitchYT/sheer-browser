@@ -14,17 +14,17 @@ object EnginePrefs {
     private const val TAG = "SheerPrefs"
     private val main = Handler(Looper.getMainLooper())
 
-    /** Sets one preference. [done] gets true when the engine accepted it. */
+    /** Sets one preference. [done] gets true when the engine took it and false when the call failed. */
     fun set(name: String, value: Any, done: (Boolean) -> Unit = {}) {
         try {
             val branch = GeckoPreferenceController.PREF_BRANCH_USER
-            val r: GeckoResult<Boolean> = when (value) {
+            val r: GeckoResult<Void> = when (value) {
                 is Boolean -> GeckoPreferenceController.setGeckoPref(name, value, branch)
                 is Int -> GeckoPreferenceController.setGeckoPref(name, value, branch)
                 else -> GeckoPreferenceController.setGeckoPref(name, value.toString(), branch)
             }
             r.accept(
-                GeckoResult.Consumer<Boolean> { ok -> main.post { done(ok == true) } },
+                GeckoResult.Consumer<Void> { main.post { done(true) } }, // it resolves with nothing when the engine took the preference
                 GeckoResult.Consumer<Throwable> { t -> Log.w(TAG, "could not set $name", t); main.post { done(false) } },
             )
         } catch (t: Throwable) {

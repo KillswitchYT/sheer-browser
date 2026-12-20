@@ -35,9 +35,6 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     var crashed by mutableStateOf(false)
     var session by mutableStateOf<GeckoSession?>(null)
 
-    /** Names this tab's picture file (see Thumbs). New every start on purpose, so no picture outlives the run. */
-    val key: String = java.util.UUID.randomUUID().toString().take(12)
-
     /** The tab whose link opened this one (-1 when the person opened it themselves). Back with nothing left to go back to closes this tab and returns there. */
     var openerId = -1
 

@@ -210,7 +210,7 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
                 PrivateLock.confirmFront("Fill your card on $site") { ok ->
                     if (ok) {
                         Autofill.used(saved.id)
-                        done(request.confirm(Autocomplete.CreditCardSelectOption(Autofill.engineCard(saved), opts[n].hint)))
+                        done(request.confirm(opts[n])) // the engine's own option for the card the person picked: its card came from our own store
                     } else {
                         done(request.dismiss())
                     }

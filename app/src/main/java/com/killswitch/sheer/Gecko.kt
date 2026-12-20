@@ -15,7 +15,8 @@ object Gecko {
     fun runtime(c: Context): GeckoRuntime {
         rt?.let { return it }
         val app = c.applicationContext
-        val strict = Settings.strictTracking(app)
+        Tor.init(app)
+        val strict = Settings.strictTracking(app) || Tor.on(app)
         val cb = ContentBlocking.Settings.Builder()
             .antiTracking(if (strict) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
             .enhancedTrackingProtectionLevel(if (strict) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.DEFAULT)
@@ -23,7 +24,7 @@ object Gecko {
             .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
             .cookiePurging(true)
             .queryParameterStrippingEnabled(true)
-            .safeBrowsing(if (Settings.safeBrowsing(app)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE)
+            .safeBrowsing(if (Settings.safeBrowsing(app) && !Tor.on(app)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE)
             .build()
         val settings = GeckoRuntimeSettings.Builder()
             .contentBlocking(cb)
@@ -38,17 +39,35 @@ object Gecko {
             .extensionsWebAPIEnabled(true)
             .extensionsProcessEnabled(true)
             // Saved logins live in the Bitwarden vault: the engine asks BwStorage for them and fills forms itself.
-            .loginAutofillEnabled(Bitwarden.fillOn(app))
+            .loginAutofillEnabled(Bitwarden.fillOn(app) && !Tor.on(app))
             .automaticFontSizeAdjustment(Settings.autoText(app))
         // A chosen size only matters when the page text does not follow Android.
         if (!Settings.autoText(app)) settings.fontSizeFactor(Settings.textPercent(app) / 100f)
         if (Settings.forceZoom(app)) settings.forceUserScalableEnabled(true)
         Langs.list(Settings.siteLanguage(app)).takeIf { it.isNotEmpty() }?.let { settings.locales(it.toTypedArray()) }
-        Dns.of(Settings.dns(app))?.let { settings.trustedRecursiveResolverMode(2).trustedRecursiveResolverUri(it.uri) }
-        return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage; it.webNotificationDelegate = SiteNotifications.attach(app) }
+        (if (Tor.on(app)) null else Dns.of(Settings.dns(app)))?.let { settings.trustedRecursiveResolverMode(2).trustedRecursiveResolverUri(it.uri) }
+        return GeckoRuntime.create(app, settings.build()).also { rt = it; it.autocompleteStorageDelegate = BwStorage; it.webNotificationDelegate = SiteNotifications.attach(app); afterStart(app) }
     }
 
-    private fun httpsLevel(c: Context) = if (Settings.httpsOnly(c)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
+    /** Runs once, right after the engine exists and before any page is opened: Tor mode first (so nothing loads directly), then the autofill and passkey switches. */
+    private fun afterStart(app: Context) {
+        Tor.startAtLaunch(app)
+        Autofill.applyPrefs(app)
+        Passkeys.apply(app)
+    }
+
+    /** Everything that follows Tor mode or a switch that Tor mode overrides, applied again. */
+    fun reapplyAll(c: Context) {
+        applyTracking(c)
+        applySafeBrowsing(c)
+        applyHttps(c)
+        applyLoginFill(c)
+        applyDns(c)
+        Autofill.applyPrefs(c)
+        Passkeys.apply(c)
+    }
+
+    private fun httpsLevel(c: Context) = if (Settings.httpsOnly(c) || Tor.on(c)) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
 
     private fun colorScheme(c: Context) = when (Settings.theme(c)) {
         1 -> GeckoRuntimeSettings.COLOR_SCHEME_DARK
@@ -57,7 +76,7 @@ object Gecko {
     }
 
     fun applyTracking(c: Context) {
-        val strict = Settings.strictTracking(c)
+        val strict = Settings.strictTracking(c) || Tor.on(c)
         val cb = runtime(c).settings.contentBlocking
         cb.setAntiTracking(if (strict) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
         cb.setEnhancedTrackingProtectionLevel(if (strict) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.DEFAULT)
@@ -66,14 +85,14 @@ object Gecko {
 
     fun applySafeBrowsing(c: Context) {
         runtime(c).settings.contentBlocking.setSafeBrowsing(
-            if (Settings.safeBrowsing(c)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE,
+            if (Settings.safeBrowsing(c) && !Tor.on(c)) ContentBlocking.SafeBrowsing.DEFAULT else ContentBlocking.SafeBrowsing.NONE,
         )
     }
 
     fun applyHttps(c: Context) { runtime(c).settings.setAllowInsecureConnections(httpsLevel(c)) }
 
     /** The "Fill passwords on pages" switch, applied right away. */
-    fun applyLoginFill(c: Context) { runtime(c).settings.setLoginAutofillEnabled(Bitwarden.fillOn(c)) }
+    fun applyLoginFill(c: Context) { runtime(c).settings.setLoginAutofillEnabled(Bitwarden.fillOn(c) && !Tor.on(c)) }
 
     /** The text size choice, applied right away. The follow-Android switch is set first, then the factor, so the factor is the last word. */
     fun applyTextSize(c: Context) {
@@ -95,7 +114,7 @@ object Gecko {
     /** The DNS provider: new connections use it. Off means the network's own DNS. */
     fun applyDns(c: Context) {
         val s = runtime(c).settings
-        val d = Dns.of(Settings.dns(c))
+        val d = if (Tor.on(c)) null else Dns.of(Settings.dns(c))
         if (d == null) {
             s.setTrustedRecursiveResolverMode(0)
         } else {

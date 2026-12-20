@@ -89,4 +89,8 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     // Installs the baseline profile on first launch. Sheer is not installed from Play, which would normally do it. No network, no permissions.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Tor mode: the Tor program itself (Guardian Project, no Google service, no permission beyond INTERNET which Sheer already has) and its helpers.
+    implementation("info.guardianproject:tor-android:0.4.8.16")
+    implementation("info.guardianproject:jtorctl:0.4.5.7")
+    implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
 }

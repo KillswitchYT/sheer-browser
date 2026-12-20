@@ -35,6 +35,9 @@ class BTab(val id: Int, url: String, title: String, val incognito: Boolean = fal
     var crashed by mutableStateOf(false)
     var session by mutableStateOf<GeckoSession?>(null)
 
+    /** Names this tab's picture file (see Thumbs). New every start on purpose, so no picture outlives the run. */
+    val key: String = java.util.UUID.randomUUID().toString().take(12)
+
     /** The tab whose link opened this one (-1 when the person opened it themselves). Back with nothing left to go back to closes this tab and returns there. */
     var openerId = -1
 
@@ -277,10 +280,11 @@ class Browser(private val app: Context) {
 
     fun newTab(url: String? = null, incognito: Boolean = false, from: BTab? = null): BTab {
         // No address given: a normal tab opens the homepage when the person chose one, a private tab always the start page.
-        val target = url ?: Settings.homepage(app).takeIf { it.isNotEmpty() && !incognito }
-        val t = BTab(nextId++, target.orEmpty(), "", incognito)
+        val priv = incognito || Tor.active // in Tor mode every new tab is private
+        val target = url ?: Settings.homepage(app).takeIf { it.isNotEmpty() && !priv }
+        val t = BTab(nextId++, target.orEmpty(), "", priv)
         t.openerId = from?.id ?: -1
-        if (!incognito && from != null && !from.incognito) t.group = from.group // a link opened from a grouped tab joins its group
+        if (!priv && from != null && !from.incognito) t.group = from.group // a link opened from a grouped tab joins its group
         tabs.add(t)
         selectedId = t.id
         if (target != null) ensure(t)
@@ -354,6 +358,7 @@ class Browser(private val app: Context) {
 
     /** A tab that was restored (or whose page process stopped while it was in the background) gets its page when it is shown. */
     private fun showCurrent() {
+        Thumbs.invalidate()
         val t = current ?: return
         if (t.session == null && t.url.isNotEmpty() && !t.crashed) ensure(t)
     }
@@ -412,6 +417,7 @@ class Browser(private val app: Context) {
         val i = tabs.indexOfFirst { it.id == id }
         if (i < 0) return
         val t = tabs.removeAt(i)
+        Thumbs.delete(t.key)
         if (!t.incognito && UrlInput.isWeb(t.url)) {
             val c = ClosedTab(t.url, t.title, t.live, t.desktop, i, t.group)
             closedStack.add(c)
@@ -536,7 +542,7 @@ class Browser(private val app: Context) {
     /** Address bar: what was typed, turned into a page or a search. */
     fun go(input: String) {
         val t = current ?: return
-        val url = UrlInput.resolve(input, UrlInput.ENGINES[Settings.engine(app)]) ?: return
+        val url = UrlInput.resolve(input, Settings.engineObj(app)) ?: return
         val had = t.session != null
         t.url = url
         t.good = if (UrlInput.isWeb(url)) url else ""
@@ -709,7 +715,7 @@ class Browser(private val app: Context) {
                     val top = flags and GeckoSession.HistoryDelegate.VISIT_TOP_LEVEL != 0
                     val hop = flags and (GeckoSession.HistoryDelegate.VISIT_REDIRECT_SOURCE or GeckoSession.HistoryDelegate.VISIT_REDIRECT_SOURCE_PERMANENT) != 0
                     val failed = flags and GeckoSession.HistoryDelegate.VISIT_UNRECOVERABLE_ERROR != 0
-                    if (top && !hop && !failed && UrlInput.isWeb(url)) History.record(app, url, "")
+                    if (top && !hop && !failed && !Tor.active && UrlInput.isWeb(url)) History.record(app, url, "")
                     return GeckoResult.fromValue(true)
                 }
 
@@ -764,7 +770,7 @@ class Browser(private val app: Context) {
                 t.translation = null; t.translateBusy = false; t.translateError = null
                 t.media.clear()
             }
-            override fun onPageStop(session: GeckoSession, success: Boolean) { t.loading = false; t.progress = 0 }
+            override fun onPageStop(session: GeckoSession, success: Boolean) { t.loading = false; t.progress = 0; if (success) Thumbs.later(this@Browser, t) }
             override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
                 if (t.incognito) return // private tabs keep nothing
                 val n = sessionState.size
@@ -783,7 +789,7 @@ class Browser(private val app: Context) {
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 t.title = title.orEmpty()
-                if (!t.incognito) { History.setTitle(app, t.url, t.title); scheduleSave() }
+                if (!t.incognito) { if (!Tor.active) History.setTitle(app, t.url, t.title); scheduleSave() }
             }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 if (fullScreen && t.id != selectedId) return

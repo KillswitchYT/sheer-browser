@@ -15,7 +15,16 @@ object Settings {
     fun theme(c: Context) = int(c, "th", 0).coerceIn(0, 2)
 
     /** Index into [UrlInput.ENGINES]. The key is "se2" because the list changed: an older saved choice must not point at a different engine. */
-    fun engine(c: Context) = int(c, "se2", 0).coerceIn(0, UrlInput.ENGINES.lastIndex)
+    fun engine(c: Context) = int(c, "se2", 0).coerceIn(0, engines(c).lastIndex)
+
+    /** The built-in engines, then the ones the person added (see [CustomEngines]). The saved choice is an index into this list. */
+    fun engines(c: Context): List<UrlInput.Engine> = UrlInput.ENGINES + CustomEngines.parse(str(c, "cse"))
+
+    /** The engine the address bar uses now. */
+    fun engineObj(c: Context): UrlInput.Engine = engines(c)[engine(c)]
+
+    fun customEngines(c: Context): List<UrlInput.Engine> = CustomEngines.parse(str(c, "cse"))
+    fun setCustomEngines(c: Context, list: List<UrlInput.Engine>) = setStr(c, "cse", CustomEngines.encode(list))
     fun setEngine(c: Context, i: Int) = setInt(c, "se2", i)
 
     /** Pages that only offer plain http are refused. On until the person turns it off. */

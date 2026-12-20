@@ -1,5 +1,13 @@
 package com.killswitch.sheer.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.killswitch.sheer.Thumbs
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -132,6 +140,16 @@ private fun SearchBox(query: String, onChange: (String) -> Unit) {
 }
 
 /** One tab. Tap opens it, press and hold opens its menu, the cross closes it. A grouped tab sits a little to the right. */
+/** The picture of a normal tab's page, if there is one yet. A private tab never gets one (see Thumbs). */
+@Composable
+private fun ThumbBox(t: BTab) {
+    val v = Thumbs.version
+    val img by produceState<ImageBitmap?>(null, t.key, v) { value = withContext(Dispatchers.IO) { Thumbs.load(t.key) } }
+    Box(Modifier.padding(vertical = 8.dp).padding(end = 10.dp).size(width = 44.dp, height = 60.dp).clip(RoundedCornerShape(10.dp)).background(Aura.overlay(.08f))) {
+        img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter) }
+    }
+}
+
 @Composable
 private fun TabRow(browser: Browser, t: BTab, indent: Boolean, seen: MutableSet<Any>, now: Long, idleNote: Boolean, onOpen: () -> Unit) {
     val selected = t.id == browser.selectedId
@@ -143,6 +161,7 @@ private fun TabRow(browser: Browser, t: BTab, indent: Boolean, seen: MutableSet<
             .padding(start = if (indent) 18.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (!t.incognito) ThumbBox(t)
         Column(
             Modifier.weight(1f)
                 .pointerInput(t.id) { detectTapGestures(onTap = { browser.select(t.id); onOpen() }, onLongPress = { tabMenu(browser, t) }) }

@@ -118,6 +118,9 @@ class MainActivity : ComponentActivity() {
         Privacy.load(this)
         Bitwarden.init(this)
         LocalLogins.init(this)
+        Autofill.init(this)
+        Thumbs.init(this)
+        PrivateLock.front = this
         UiPrefs.addressTop = Settings.addressTop(this)
         UiPrefs.pageUnder = Settings.pageUnder(this)
         UiPrefs.frosted = Settings.frosted(this)
@@ -217,6 +220,11 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         // The little window was closed with its X: the app is not on screen, so the video must not play on unseen.
         if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) PageMedia.pause()
+    }
+
+    override fun onDestroy() {
+        if (PrivateLock.front === this) PrivateLock.front = null
+        super.onDestroy()
     }
 
     override fun onStop() {

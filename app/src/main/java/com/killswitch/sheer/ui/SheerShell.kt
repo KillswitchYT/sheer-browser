@@ -1,5 +1,7 @@
 package com.killswitch.sheer.ui
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.killswitch.sheer.Tor
 import com.killswitch.sheer.glass.LiquidButton
 import com.kyant.backdrop.Backdrop
 import androidx.compose.foundation.layout.width
@@ -239,11 +241,34 @@ fun SheerShell(browser: Browser, jump: Int) {
         dialog?.let { (t, m) -> NoticeDialog(barBackdrop, t, m) { dialog = null } }
         if (UiPrefs.barsHidden && !UiPrefs.fullscreen && shown == 0) BarsHandle(barsTop)
         UndoPill(browser, barBackdrop)
+        TorPill(barBackdrop)
         if (UiPrefs.quickMenu) QuickMenu(browser, barBackdrop)
         if (UiPrefs.sitePanel) SitePanel(browser, barBackdrop)
         UiPrefs.library?.let { w -> key(w) { LibraryScreen(browser, w, barBackdrop) } }
         Extensions.popup?.let { p -> key(p) { ExtensionPopupSheet(barBackdrop, p) } }
         PageAsks.current?.let { ask -> key(ask) { AskDialog(barBackdrop, ask) } }
+    }
+}
+
+/** While Tor mode is on: a small glass pill at the top that says whether Tor is connected, so it is never a guess. */
+@Composable
+private fun BoxScope.TorPill(backdrop: Backdrop) {
+    val s = Tor.state
+    AnimatedVisibility(
+        visible = s != Tor.State.OFF,
+        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 6.dp),
+        enter = fadeIn() + slideInVertically { -it },
+        exit = fadeOut() + slideOutVertically { -it },
+    ) {
+        LiquidButton({ }, backdrop, height = 32.dp, horizontalPadding = 14.dp) {
+            val label = when (s) {
+                Tor.State.ON -> "Tor on"
+                Tor.State.CONNECTING -> "Tor connecting, pages blocked"
+                Tor.State.FAILED -> "Tor failed, pages blocked"
+                Tor.State.OFF -> ""
+            }
+            BasicText(label, style = tsg(13f, if (s == Tor.State.ON) Aura.AccentText else Aura.Text, FontWeight.ExtraBold))
+        }
     }
 }
 

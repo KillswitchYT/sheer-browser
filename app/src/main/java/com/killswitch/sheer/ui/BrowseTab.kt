@@ -208,7 +208,7 @@ fun BrowseTab(browser: Browser, active: Boolean) {
         rows = local
         if (Settings.onlineSuggest(appCtx)) {
             delay(110)
-            val net = withContext(Dispatchers.IO) { Suggest.online(appCtx, UrlInput.ENGINES[Settings.engine(appCtx)], q) }
+            val net = withContext(Dispatchers.IO) { Suggest.online(appCtx, Settings.engineObj(appCtx), q) }
             rows = local + net
         }
     }

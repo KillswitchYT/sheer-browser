@@ -15,7 +15,8 @@ def block(fn):
 STR = r'"((?:[^"\\]|\\.)*)"'
 WORDS = {
     'APPEARANCE': 'theme dark light bars address top bottom frosted glass text size font',
-    'PASSWORDS': 'bitwarden logins autofill vault',
+    'PASSWORDS': 'bitwarden logins autofill vault card payment credit address passkey passkeys webauthn',
+    'TOR': 'tor onion anonymous anonymity proxy socks network hide ip',
     'PRIVACY': 'tracking https dns doh cookies fingerprint translate private lock safe browsing',
     'SEARCH': 'engine google duckduckgo suggestions address bar',
     'BROWSING': 'default browser zoom language css style pull refresh picture in picture links apps cookie banner homepage widget',
@@ -34,7 +35,7 @@ EXTRA_SUB = {
 rows = []
 for name, title, psub in pages:
     rows.append((name, title, title, psub, WORDS.get(name, '')))
-    body = block(fn_of.get(name, ''))
+    body = block(fn_of.get(name, '')) + (block('AutofillGroups') if name == 'PASSWORDS' else '')
     found = []
     for m in re.finditer(r'(ToggleRow|Choice|ClearRow|PlainAction|PrivacyPick)\(\s*' + STR + r'\s*,\s*(?:' + STR + r'|null)', body):
         found.append((m.start(), m.group(2), m.group(3) or ''))

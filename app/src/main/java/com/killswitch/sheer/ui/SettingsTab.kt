@@ -2,6 +2,11 @@ package com.killswitch.sheer.ui
 
 import com.killswitch.sheer.Langs
 import com.killswitch.sheer.Dns
+import com.killswitch.sheer.Autofill
+import com.killswitch.sheer.CustomEngines
+import com.killswitch.sheer.Passkeys
+import com.killswitch.sheer.Tor
+import com.killswitch.sheer.Thumbs
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.BasicTextField
 import com.killswitch.sheer.DefaultBrowser
@@ -266,6 +271,7 @@ private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
     APPEARANCE("Appearance", Ic.Sun, "Theme, and where the bars sit."),
     PASSWORDS("Passwords", Ic.Lock, "Where your logins are kept, and how they are filled."),
     PRIVACY("Browsing preferences", Ic.Shield, "How private or how convenient browsing is. Applied to every page, right away."),
+    TOR("Tor mode", Ic.Shield, "Sends every page through Tor and locks the privacy switches on."),
     SEARCH("Search", Ic.Search, "What the address bar uses for anything that is not a web address."),
     BROWSING("Pages and links", Ic.World, "Page gestures, video, and links that belong to other apps."),
     SITES("Site permissions", Ic.Check, "What sites may use, the answers Sheer saved for them, and tracking exceptions. Each can be undone."),
@@ -533,7 +539,123 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
                 askUpd = it; Settings.flag(ctx, "bwaskupd", it)
             }
         }
+        AutofillGroups(seen)
     }
+}
+
+/** Cards, addresses and passkeys. The switches are off or on right away; cards also need a phone that can check the person. */
+@Composable
+private fun AutofillGroups(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val v = Autofill.version
+    var cards by remember { mutableStateOf(Settings.int(ctx, "afcards", 0) == 1) }
+    var addr by remember { mutableStateOf(Settings.int(ctx, "afaddr", 0) == 1) }
+    var keys by remember { mutableStateOf(Settings.int(ctx, "passkeys", 1) == 1) }
+    val torOn = Tor.on(ctx)
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(5, seen, "pw", "Cards and addresses") {
+            if (torOn) StatusRow("Switched off while Tor mode is on.", true)
+            if (!torOn && !PrivateLock.available(ctx)) StatusRow("This phone has no screen lock Sheer can check (Android 11 or newer with a PIN, pattern or fingerprint), so cards stay off.", true)
+            ToggleRow("Save and fill payment cards", "Sheer asks before saving a card, and asks for your fingerprint or screen lock every time before it fills one. The security code is never saved. Never in private tabs.", cards, !torOn && PrivateLock.available(ctx)) {
+                cards = it; Settings.flag(ctx, "afcards", it); Autofill.applyPrefs(ctx)
+            }
+            ToggleRow("Save and fill addresses", "Sheer asks before saving an address and asks which one to fill. Kept on this phone only. Never in private tabs.", addr, false) {
+                addr = it; Settings.flag(ctx, "afaddr", it); Autofill.applyPrefs(ctx)
+            }
+            if (Autofill.cardCount() > 0) {
+                StatusRow(Autofill.cardCount().toString() + " saved card" + (if (Autofill.cardCount() == 1) "" else "s") + " on this phone.", false)
+                PlainAction("Delete saved cards", "Removes every saved card from this phone.") {
+                    PageAsks.show(Ask("Delete saved cards?", "Every saved card is removed from this phone. This cannot be undone.", "Delete", "Cancel") { yes, _, _ -> if (yes) Autofill.clearCards() })
+                }
+            }
+            if (Autofill.addressCount() > 0) {
+                StatusRow(Autofill.addressCount().toString() + " saved address" + (if (Autofill.addressCount() == 1) "" else "es") + " on this phone.", false)
+                PlainAction("Delete saved addresses", "Removes every saved address from this phone.") {
+                    PageAsks.show(Ask("Delete saved addresses?", "Every saved address is removed from this phone. This cannot be undone.", "Delete", "Cancel") { yes, _, _ -> if (yes) Autofill.clearAddresses() })
+                }
+            }
+        }
+        Group(6, seen, "pw", "Signing in without a password") {
+            if (!Passkeys.supported()) StatusRow("Passkeys need Android 14 or newer.", true)
+            ToggleRow("Passkeys", "Sign in to sites with a key kept by Android's own password manager instead of a password. Which manager holds your keys is chosen in Android settings.", keys, Passkeys.supported()) {
+                keys = it; Settings.flag(ctx, "passkeys", it); Passkeys.apply(ctx)
+            }
+        }
+    }
+}
+
+/** The Tor mode page: the switch, the state of Tor, and plain words about what it does and does not do. */
+@Composable
+private fun TorPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(Tor.enabled(ctx)) }
+    val state = Tor.state
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "tor", "Switch") {
+            ToggleRow("Send everything through Tor", "Pages, name lookups, downloads and suggestions go through the Tor network, and the privacy switches below are forced on.", on, true) { want ->
+                if (want) {
+                    PageAsks.show(
+                        Ask(
+                            "Turn on Tor mode?",
+                            "Every page goes through Tor, which is slow and uses more data. New tabs are private, history is not kept, and nothing loads until Tor has connected. Updates and Bitwarden are paused while it is on.",
+                            "Turn on", "Cancel",
+                        ) { yes, _, _ -> if (yes) { on = true; Tor.set(ctx, true) } },
+                    )
+                } else {
+                    on = false
+                    Tor.set(ctx, false)
+                }
+            }
+            if (on) {
+                StatusRow(
+                    when (state) {
+                        Tor.State.OFF -> "Starting."
+                        Tor.State.CONNECTING -> Tor.detail.ifEmpty { "Connecting to Tor." } + " Pages stay blocked until it is done."
+                        Tor.State.ON -> "Connected. Pages go through Tor."
+                        Tor.State.FAILED -> "Failed: " + Tor.detail + " Pages stay blocked."
+                    },
+                    false,
+                )
+                if (state == Tor.State.FAILED) PlainAction("Try again", "Stops Tor and starts it again.") { Tor.set(ctx, false); Tor.set(ctx, true) }
+            }
+        }
+        Group(1, seen, "tor", "Forced on while Tor mode is on") {
+            StatusRow(
+                "Strict tracking protection, resist fingerprinting, HTTPS only, WebRTC off, no location, no web notifications, no dangerous-site list lookups, " +
+                    "no DNS provider (Tor looks names up), no password, card or address filling, no passkeys, no history, private tabs only.",
+                true,
+            )
+        }
+        Group(2, seen, "tor", "What it does not do") {
+            StatusRow(
+                "It hides your address and the sites you visit from the network you are on, and your address from the sites. It does not make you look like every other Tor Browser user: " +
+                    "Sheer uses the stock engine, so a site that fingerprints phones can still tell yours apart over time. Logging in to an account in Tor mode ties that visit to you. " +
+                    "Your network can still see that you use Tor. If your network blocks Tor, it will not connect: bridges are not built in yet.",
+                true,
+            )
+        }
+    }
+}
+
+private fun askEngine(ctx: android.content.Context, current: List<UrlInput.Engine>, done: (List<UrlInput.Engine>) -> Unit) {
+    PageAsks.show(
+        Ask(
+            "Add a search engine",
+            "Search for something on the site, copy the address of the results page, and put %s where your words were. Example: https://example.com/search?q=%s",
+            "Add", "Cancel", input = "https://",
+        ) { yes, text, _ ->
+            if (yes) {
+                val e = CustomEngines.fromTyped(text)
+                val list = if (e == null) null else CustomEngines.added(current, e)
+                if (list == null) {
+                    PageAsks.show(Ask("Not added", "It must start with https://, contain %s, and not be in the list already.") { _, _, _ -> })
+                } else {
+                    Settings.setCustomEngines(ctx, list)
+                    done(list)
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -618,11 +740,33 @@ private fun PrivacyPage(seen: MutableSet<Any>) {
 private fun SearchPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
     var engine by remember { mutableIntStateOf(Settings.engine(ctx)) }
+    var custom by remember { mutableStateOf(Settings.customEngines(ctx)) }
     var sugOnline by remember { mutableStateOf(Settings.onlineSuggest(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "search", "Search engine") {
             UrlInput.ENGINES.forEachIndexed { i, e ->
                 Choice(e.name, if (e.name == "Google") "Google can log what you search." else null, engine == i, i == 0) { engine = i; Settings.setEngine(ctx, i) }
+            }
+            custom.forEachIndexed { j, e ->
+                val i = UrlInput.ENGINES.size + j
+                Choice(e.name, "Added by you. " + (CustomEngines.hostOf(e.template) ?: ""), engine == i, false) { engine = i; Settings.setEngine(ctx, i) }
+            }
+        }
+        Group(2, seen, "search", "Your own engines") {
+            PlainAction("Add a search engine", "Type its search address with %s where your words go. Only https addresses.") {
+                askEngine(ctx, custom) { list -> custom = list }
+            }
+            custom.forEachIndexed { j, e ->
+                PlainAction("Remove " + e.name, "Stops offering it in the address bar.") {
+                    val list = custom.filterIndexed { k, _ -> k != j }
+                    val removed = UrlInput.ENGINES.size + j
+                    // Keep pointing at the same engine: one that sat after the removed one moves up by one, and the removed one itself falls back to the first.
+                    val next = if (engine == removed) 0 else if (engine > removed) engine - 1 else engine
+                    Settings.setCustomEngines(ctx, list)
+                    Settings.setEngine(ctx, next)
+                    custom = list
+                    engine = next
+                }
             }
         }
         Group(1, seen, "search", "Suggestions") {
@@ -731,7 +875,7 @@ private fun ClearPage(browser: Browser, seen: MutableSet<Any>) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "clear", null) {
             val gc = { Gecko.runtime(ctx).storageController }
-            ClearRow("Clear history", "Every page in the History tab, and the list of closed tabs.", true) { History.clear(ctx); browser.forgetClosed() }
+            ClearRow("Clear history", "Every page in the History tab, and the list of closed tabs.", true) { History.clear(ctx); browser.forgetClosed(); Thumbs.clearAll() }
             ClearRow("Clear cookies and site data", "Logs you out of sites and removes what they stored.", false) {
                 gc().clearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS)
             }
@@ -918,7 +1062,8 @@ private fun summaryOf(page: SetPage): String {
             if (Privacy.bitwarden) (if (Bitwarden.hasAccount()) "Bitwarden, " + (if (Bitwarden.unlocked()) "${Bitwarden.count()} logins" else "locked") else "Bitwarden, not set up")
             else "On this phone, ${LocalLogins.count()} logins"
         SetPage.PRIVACY -> when (Privacy.mode) { Privacy.PRIVATE -> "Private"; Privacy.CONVENIENT -> "Convenient"; else -> "Advanced" }
-        SetPage.SEARCH -> UrlInput.ENGINES.getOrNull(Settings.engine(ctx))?.name ?: "Search engine"
+        SetPage.SEARCH -> Settings.engines(ctx).getOrNull(Settings.engine(ctx))?.name ?: "Search engine"
+        SetPage.TOR -> when (Tor.state) { Tor.State.OFF -> "Off"; Tor.State.CONNECTING -> "Connecting"; Tor.State.ON -> "On, connected"; Tor.State.FAILED -> "Failed" }
         SetPage.SITES -> "Location, camera, microphone, notifications"
         SetPage.BROWSING -> when (Settings.linkApps(ctx)) { 0 -> "Ask before opening other apps"; 1 -> "Open other apps"; else -> "Never open other apps" }
         SetPage.DOWNLOADS -> if (Settings.askDownload(ctx)) "Asks first" else "Saves at once"
@@ -979,6 +1124,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.APPEARANCE -> AppearancePage(seen)
                         SetPage.PASSWORDS -> PasswordsPage(seen)
                         SetPage.PRIVACY -> PrivacyPage(seen)
+                        SetPage.TOR -> TorPage(seen)
                         SetPage.SEARCH -> SearchPage(seen)
                         SetPage.BROWSING -> BrowsingPage(browser, seen, onOpenBrowse)
                         SetPage.SITES -> SitesPage(seen)

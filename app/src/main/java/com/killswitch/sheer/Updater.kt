@@ -84,6 +84,7 @@ object Updater {
     fun mb(bytes: Long): String = if (bytes >= 10_000_000) "${bytes / 1_000_000} MB" else "%.1f MB".format(bytes / 1_000_000.0)
 
     private fun open(url: String, from: Long = 0): HttpURLConnection {
+        OwnNet.guard()
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 30_000

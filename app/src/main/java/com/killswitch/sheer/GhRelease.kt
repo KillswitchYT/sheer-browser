@@ -23,6 +23,7 @@ class GhRelease(private val apiBase: String, private val owner: String, private 
     }
 
     private fun api(path: String, accept: String): HttpURLConnection {
+        OwnNet.guard()
         val c = URL(apiBase + path).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 30_000
@@ -67,6 +68,7 @@ class GhRelease(private val apiBase: String, private val owner: String, private 
             val loc = first.getHeaderField("Location") ?: throw IOException("GitHub sent no address for the file")
             first.disconnect()
             if (!loc.startsWith("https://") && !loc.startsWith("http://127.0.0.1") && !loc.startsWith("http://localhost")) throw IOException("GitHub sent an address that is not https")
+            OwnNet.guard()
             val c = URL(loc).openConnection() as HttpURLConnection // a new request: no token on it
             c.connectTimeout = 15_000
             c.readTimeout = 30_000

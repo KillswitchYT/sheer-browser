@@ -719,4 +719,19 @@ object BwStorage : Autocomplete.StorageDelegate {
     override fun onLoginSave(login: Autocomplete.LoginEntry) {
         try { Bitwarden.saveLogin(login) } catch (t: Throwable) { Log.w("SheerBw", "save failed", t) }
     }
+
+    // Cards and addresses live in Autofill (the phone's own encrypted store), never in Bitwarden. Each call is wrapped: the engine must never crash the app.
+    override fun onCreditCardFetch(): GeckoResult<Array<Autocomplete.CreditCard>>? =
+        try { GeckoResult.fromValue(Autofill.fetchCards()) } catch (t: Throwable) { Log.w("SheerAutofill", "card fetch failed", t); GeckoResult.fromValue(emptyArray()) }
+
+    override fun onCreditCardSave(card: Autocomplete.CreditCard) {
+        try { Autofill.saveCard(card) } catch (t: Throwable) { Log.w("SheerAutofill", "card save failed", t) }
+    }
+
+    override fun onAddressFetch(): GeckoResult<Array<Autocomplete.Address>>? =
+        try { GeckoResult.fromValue(Autofill.fetchAddresses()) } catch (t: Throwable) { Log.w("SheerAutofill", "address fetch failed", t); GeckoResult.fromValue(emptyArray()) }
+
+    override fun onAddressSave(address: Autocomplete.Address) {
+        try { Autofill.saveAddress(address) } catch (t: Throwable) { Log.w("SheerAutofill", "address save failed", t) }
+    }
 }

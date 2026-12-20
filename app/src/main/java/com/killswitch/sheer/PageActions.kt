@@ -14,6 +14,8 @@ object PageActions {
         val rows = ArrayList<Choice>()
         if (link.isNotEmpty()) {
             rows.add(Choice("tab", "Open in new tab"))
+            // One row per tab group, so a link can go straight into a group. Not for private tabs, which are never in a group.
+            if (!tab.incognito) browser.groups.forEach { g -> rows.add(Choice("grp:" + g.id, "Open in group " + g.name)) }
             rows.add(Choice("copylink", "Copy link"))
             rows.add(Choice("sharelink", "Share link"))
         }
@@ -27,7 +29,12 @@ object PageActions {
         PageAsks.show(
             Ask(title, link.ifEmpty { image }, no = "Close", choices = rows) { yes, _, picked ->
                 if (yes) {
-                    when (picked.firstOrNull()) {
+                    val pick = picked.firstOrNull().orEmpty()
+                    if (pick.startsWith("grp:")) {
+                        val gid = pick.removePrefix("grp:").toIntOrNull()
+                        if (gid != null) browser.setGroup(browser.newTab(link, false, from = tab).id, gid)
+                    }
+                    when (pick) {
                         "tab" -> browser.newTab(link, tab.incognito, from = tab)
                         "copylink" -> browser.copy(link, "Link")
                         "sharelink" -> browser.share(link)

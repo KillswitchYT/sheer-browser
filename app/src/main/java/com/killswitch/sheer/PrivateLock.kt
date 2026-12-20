@@ -23,6 +23,15 @@ object PrivateLock {
 
     private var prompting = false
 
+    /** The activity on screen, so a prompt can be raised from code that has no screen of its own (the engine's questions). */
+    @Volatile var front: Activity? = null
+
+    /** Asks the person to confirm with the phone's lock, on the screen that is showing. [done] gets true only when they were confirmed. */
+    fun confirmFront(title: String, done: (Boolean) -> Unit) {
+        val a = front
+        if (a == null) done(false) else confirm(a, title, done)
+    }
+
     /** Whether this phone can check the person: Android 11 or newer, with a screen lock or a biometric set up. */
     fun available(c: Context): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false

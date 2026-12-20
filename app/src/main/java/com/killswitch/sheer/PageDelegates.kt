@@ -183,6 +183,77 @@ class PagePrompts(private val app: Context, private val browser: Browser, privat
         return out
     }
 
+    private fun cardLabel(c: Autocomplete.CreditCard): String {
+        val exp = AutofillCodec.expiryText(c.expirationMonth.orEmpty(), c.expirationYear.orEmpty())
+        return listOf(AutofillCodec.masked(c.number.orEmpty()), if (exp.isEmpty()) "" else "expires $exp", c.name.orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
+    }
+
+    private fun addressLabel(a: Autocomplete.Address): String {
+        val who = a.name.orEmpty().ifBlank { listOf(a.givenName.orEmpty(), a.familyName.orEmpty()).filter { it.isNotBlank() }.joinToString(" ") }
+        return listOf(who, a.streetAddress.orEmpty().replace('\n', ' ')).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { "Saved address" }
+    }
+
+    /**
+     * The engine offers saved cards for a payment form. Only with the cards switch on, in a normal tab, on an https page, and on a phone with a screen
+     * lock. The person picks one, then confirms with fingerprint, face or screen lock, every time. Only then does the card go to the engine.
+     */
+    override fun onCreditCardSelect(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.CreditCardSelectOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opts = request.options
+        if (opts.isEmpty() || tab.incognito || !Autofill.cardsUsable(app) || !tab.url.startsWith("https://")) return GeckoResult.fromValue(request.dismiss())
+        val rows = opts.mapIndexed { i, o -> Choice(i.toString(), cardLabel(o.value)) }
+        return questionAsync(request, "Fill a card", "Choose a card for $site. Next you confirm with your fingerprint or screen lock.", "Continue", "Cancel", choices = rows) { yes, _, picked, done ->
+            val n = picked.firstOrNull()?.toIntOrNull()
+            val saved = if (yes && n != null && n in opts.indices) Autofill.card(opts[n].value.guid) else null
+            if (saved == null || n == null) {
+                done(request.dismiss())
+            } else {
+                PrivateLock.confirmFront("Fill your card on $site") { ok ->
+                    if (ok) {
+                        Autofill.used(saved.id)
+                        done(request.confirm(Autocomplete.CreditCardSelectOption(Autofill.engineCard(saved), opts[n].hint)))
+                    } else {
+                        done(request.dismiss())
+                    }
+                }
+            }
+        }
+    }
+
+    /** A payment form was sent with a new card. Ask first. The security code is never given to Sheer, so it cannot be saved. */
+    override fun onCreditCardSave(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.CreditCardSaveOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opt = request.options.firstOrNull()
+        if (opt == null || tab.incognito || !Autofill.cardsUsable(app) || !AutofillCodec.validNumber(opt.value.number.orEmpty())) return GeckoResult.fromValue(request.dismiss())
+        return question(
+            request, "Save this card?", "${cardLabel(opt.value)}\n\nIt stays on this phone, locked with a key only this phone has. The security code is never saved. Filling it needs your fingerprint or screen lock.",
+            "Save", "Not now",
+        ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }
+    }
+
+    /** The engine offers saved addresses for an address form. The person picks one; nothing is filled without that. */
+    override fun onAddressSelect(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.AddressSelectOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opts = request.options
+        if (opts.isEmpty() || tab.incognito || !Autofill.addressesOn(app)) return GeckoResult.fromValue(request.dismiss())
+        val rows = opts.mapIndexed { i, o -> Choice(i.toString(), addressLabel(o.value)) }
+        return question(request, "Fill an address", "Choose an address for $site.", "Fill", "Cancel", choices = rows) { yes, _, picked ->
+            val n = picked.firstOrNull()?.toIntOrNull()
+            if (!yes || n == null || n !in opts.indices) {
+                request.dismiss()
+            } else {
+                Autofill.used(opts[n].value.guid.orEmpty())
+                request.confirm(opts[n])
+            }
+        }
+    }
+
+    /** A form with a new address was sent. Ask first. */
+    override fun onAddressSave(session: GeckoSession, request: PromptDelegate.AutocompleteRequest<Autocomplete.AddressSaveOption>): GeckoResult<PromptDelegate.PromptResponse>? {
+        val opt = request.options.firstOrNull()
+        if (opt == null || tab.incognito || !Autofill.addressesOn(app)) return GeckoResult.fromValue(request.dismiss())
+        return question(
+            request, "Save this address?", "${addressLabel(opt.value)}\n\nIt stays on this phone, locked with a key only this phone has.", "Save", "Not now",
+        ) { yes, _, _ -> if (yes) request.confirm(opt) else request.dismiss() }
+    }
+
     /** A <select> list. Without this the dropdown never opens. */
     override fun onChoicePrompt(session: GeckoSession, prompt: PromptDelegate.ChoicePrompt): GeckoResult<PromptDelegate.PromptResponse>? {
         val rows = ArrayList<Choice>()

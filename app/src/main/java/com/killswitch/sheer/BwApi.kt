@@ -85,6 +85,7 @@ class BwClient(val server: BwServer, val deviceId: String, private val deviceNam
 
     private fun call(method: String, url: String, form: Map<String, String>? = null, json: JSONObject? = null, token: String? = null, extra: Map<String, String> = emptyMap()): Reply {
         try {
+            OwnNet.guard()
             val c = URL(url).openConnection() as HttpURLConnection
             c.requestMethod = method
             c.connectTimeout = 20000

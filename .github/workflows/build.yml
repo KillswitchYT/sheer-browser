@@ -63,7 +63,8 @@ jobs:
         id: gv
         run: |
           v=""
-          if [ "${{ github.event.inputs.gecko }}" = "latest" ]; then v=$(bash tools/ci/gecko-version.sh || true); fi
+          bump=""; [ -s tools/ci/gecko-bump ] && bump=$(tr -d ' \n' < tools/ci/gecko-bump)
+          if [ "${{ github.event.inputs.gecko }}" = "latest" ] || [ "$bump" = "latest" ]; then v=$(bash tools/ci/gecko-version.sh || true); fi
           pinned=$(grep '^geckoVersion=' gradle.properties | cut -d= -f2)
           echo "GeckoView ${v:-$pinned} ($([ -n "$v" ] && echo newest || echo pinned))" | tee gecko.txt
           echo "version=$v" >> "$GITHUB_OUTPUT"
@@ -184,7 +185,7 @@ jobs:
           profile: pixel_6
           ram-size: 4096M
           disable-animations: true
-          script: timeout 2700 bash tools/ci/smoke-all.sh
+          script: bash tools/ci/emu-wrap.sh
 
       - name: Show the result on the run page
         if: always()
@@ -197,6 +198,9 @@ jobs:
             echo '```'
             head -60 smoke-crash-*.txt 2>/dev/null || true
             echo '```'
+            echo '```'
+            head -40 smoke-emu-info.txt 2>/dev/null || echo "no emulator info: the emulator did not start the script"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the smoke test to branch build-logs
@@ -207,7 +211,10 @@ jobs:
           git clone -q --depth 1 --branch build-logs "$URL" . || git init -q -b build-logs
           rm -f smoke-*.png smoke-*.txt smoke-*.log
           cp "$GITHUB_WORKSPACE"/smoke-*.png "$GITHUB_WORKSPACE"/smoke-result-*.txt "$GITHUB_WORKSPACE"/smoke-crash-*.txt \
-             "$GITHUB_WORKSPACE"/smoke-test-*.log "$GITHUB_WORKSPACE"/smoke-logcat-*.txt . 2>/dev/null || true
+             "$GITHUB_WORKSPACE"/smoke-test-*.log "$GITHUB_WORKSPACE"/smoke-logcat-*.txt \
+             "$GITHUB_WORKSPACE"/smoke-emu-info.txt "$GITHUB_WORKSPACE"/smoke-script.log . 2>/dev/null || true
+          # Why the emulator may not have started: the hardware acceleration device, the adb server's own log, and the virtual device files.
+          { echo "kvm:"; ls -l /dev/kvm 2>&1; echo; echo "adb server log:"; cat /tmp/adb.*.log 2>/dev/null | tail -300; echo; echo "avd:"; ls -la ~/.android/avd/ 2>&1; } > smoke-runner-info.txt 2>&1 || true
           ls smoke-result-*.txt > /dev/null 2>&1 || echo "no result: the smoke test did not run" > smoke-result-none.txt
           echo "run $GITHUB_RUN_ID, commit $GITHUB_SHA" > smoke-run.txt
           git config user.name ci; git config user.email ci@users.noreply.github.com

@@ -16,6 +16,7 @@ STR = r'"((?:[^"\\]|\\.)*)"'
 WORDS = {
     'APPEARANCE': 'theme dark light bars address top bottom frosted glass text size font',
     'PASSWORDS': 'bitwarden logins autofill vault card payment credit address passkey passkeys webauthn',
+    'EXPORT': 'export backup save file history bookmarks logins passwords addresses csv zip html download',
     'TOR': 'tor onion anonymous anonymity proxy socks network hide ip',
     'PRIVACY': 'tracking https dns doh cookies fingerprint translate private lock safe browsing',
     'SEARCH': 'engine google duckduckgo suggestions address bar',

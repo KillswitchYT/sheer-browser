@@ -3,6 +3,7 @@ package com.killswitch.sheer.ui
 import com.killswitch.sheer.Langs
 import com.killswitch.sheer.Dns
 import com.killswitch.sheer.Autofill
+import com.killswitch.sheer.DataExport
 import com.killswitch.sheer.CustomEngines
 import com.killswitch.sheer.Passkeys
 import com.killswitch.sheer.Tor
@@ -272,6 +273,7 @@ private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
     PASSWORDS("Passwords", Ic.Lock, "Where your logins are kept, and how they are filled."),
     PRIVACY("Browsing preferences", Ic.Shield, "How private or how convenient browsing is. Applied to every page, right away."),
     TOR("Tor mode", Ic.Shield, "Sends every page through Tor and locks the privacy switches on."),
+    EXPORT("Export your data", Ic.Download, "Save history, bookmarks and logins as files. Needs your fingerprint or screen lock."),
     SEARCH("Search", Ic.Search, "What the address bar uses for anything that is not a web address."),
     BROWSING("Pages and links", Ic.World, "Page gestures, video, and links that belong to other apps."),
     SITES("Site permissions", Ic.Check, "What sites may use, the answers Sheer saved for them, and tracking exceptions. Each can be undone."),
@@ -503,7 +505,7 @@ private fun LocalGroups(seen: MutableSet<Any>) {
             if (rows.isEmpty()) StatusRow("Nothing saved yet. Sign in to a site and Sheer keeps the login for next time.", true)
             rows.take(300).forEachIndexed { i, r -> LocalLoginRow(r.host, r.username, i == 0) { loginMenu(ctx, r.id) } }
             if (rows.size > 300) StatusRow("${rows.size - 300} more are saved but not listed here.", false)
-            if (rows.isNotEmpty()) PlainAction("Export saved logins", "Saves a CSV file in Downloads that other password managers can import. It is not encrypted.") { exportAsk(ctx) }
+            if (rows.isNotEmpty()) PlainAction("Export saved logins", "Saves a CSV file in Downloads that other password managers can import. It is not encrypted.") { exportAsk(ctx, DataExport.Kind.LOGINS) }
             if (rows.isNotEmpty()) ClearRow("Remove all saved logins", "Cannot be undone.", false) { LocalLogins.clear() }
         }
         Group(2, seen, "local", null) {
@@ -540,6 +542,30 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
             }
         }
         AutofillGroups(seen)
+    }
+}
+
+/** Saving your data as files: every export asks for the screen lock first (see DataExport). */
+@Composable
+private fun ExportPage(seen: MutableSet<Any>) {
+    val ctx = LocalContext.current
+    val locked = PrivateLock.available(ctx)
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Group(0, seen, "export", "Save as files") {
+            StatusRow(
+                if (locked) "Each export asks for your fingerprint, face, PIN or pattern first. Files go to Downloads and are not encrypted, so delete them when you are done."
+                else "Set a PIN, pattern or fingerprint in Android settings first. Exports are refused on a phone with no screen lock.",
+                true,
+            )
+            PlainAction("Export history", "A CSV file with every page, its title, the last visit and the number of visits.") { exportAsk(ctx, DataExport.Kind.HISTORY) }
+            PlainAction("Export bookmarks", "An HTML file with your folders that Firefox, Chrome and Edge can import.") { exportAsk(ctx, DataExport.Kind.BOOKMARKS) }
+            PlainAction("Export saved logins", "A CSV file that Firefox, Bitwarden and most password managers can import.") { exportAsk(ctx, DataExport.Kind.LOGINS) }
+            PlainAction("Export saved addresses", "A CSV file with every address Sheer saved.") { exportAsk(ctx, DataExport.Kind.ADDRESSES) }
+            PlainAction("Export everything", "One ZIP file with all of the above.") { exportAsk(ctx, DataExport.Kind.EVERYTHING) }
+        }
+        Group(1, seen, "export", "Not included") {
+            StatusRow("Payment cards are never exported. Logins kept in Bitwarden stay in Bitwarden: export them from there.", true)
+        }
     }
 }
 
@@ -1063,6 +1089,7 @@ private fun summaryOf(page: SetPage): String {
             else "On this phone, ${LocalLogins.count()} logins"
         SetPage.PRIVACY -> when (Privacy.mode) { Privacy.PRIVATE -> "Private"; Privacy.CONVENIENT -> "Convenient"; else -> "Advanced" }
         SetPage.SEARCH -> Settings.engines(ctx).getOrNull(Settings.engine(ctx))?.name ?: "Search engine"
+        SetPage.EXPORT -> "Files in Downloads"
         SetPage.TOR -> when (Tor.state) { Tor.State.OFF -> "Off"; Tor.State.CONNECTING -> "Connecting"; Tor.State.ON -> "On, connected"; Tor.State.FAILED -> "Failed" }
         SetPage.SITES -> "Location, camera, microphone, notifications"
         SetPage.BROWSING -> when (Settings.linkApps(ctx)) { 0 -> "Ask before opening other apps"; 1 -> "Open other apps"; else -> "Never open other apps" }
@@ -1125,6 +1152,7 @@ fun SettingsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, act
                         SetPage.PASSWORDS -> PasswordsPage(seen)
                         SetPage.PRIVACY -> PrivacyPage(seen)
                         SetPage.TOR -> TorPage(seen)
+                        SetPage.EXPORT -> ExportPage(seen)
                         SetPage.SEARCH -> SearchPage(seen)
                         SetPage.BROWSING -> BrowsingPage(browser, seen, onOpenBrowse)
                         SetPage.SITES -> SitesPage(seen)
@@ -1300,10 +1328,16 @@ private fun loginMenu(ctx: android.content.Context, id: String) {
     )
 }
 
-private fun exportAsk(ctx: android.content.Context) {
+/** Every export goes through [DataExport.run], which refuses without a screen lock and asks for it. The ones that hold passwords also get a warning first. */
+private fun exportAsk(ctx: android.content.Context, kind: DataExport.Kind) {
+    if (kind != DataExport.Kind.LOGINS && kind != DataExport.Kind.EVERYTHING) {
+        DataExport.run(ctx, kind)
+        return
+    }
     PageAsks.show(
         Ask(
-            "Export every login?", "The file is not encrypted: anyone who gets it can read every password. Import it where you need it, then delete it.", "Export", "Cancel",
-        ) { yes, _, _ -> if (yes) withConfirm(ctx, "Export saved logins") { LoginExport.exportToDownloads(ctx) } },
+            if (kind == DataExport.Kind.LOGINS) "Export every login?" else "Export everything?",
+            "The file is not encrypted: anyone who gets it can read every password. Import it where you need it, then delete it.", "Export", "Cancel",
+        ) { yes, _, _ -> if (yes) DataExport.run(ctx, kind) },
     )
 }

@@ -144,11 +144,7 @@ fun SitePanel(browser: Browser, backdrop: Backdrop) {
                     }
                 }
                 if (origin == null) {
-                    Spacer(Modifier.size(14.dp))
-                    BasicText("This page has no site settings.", style = ts(15f, Aura.Muted))
                 } else if (private) {
-                    Spacer(Modifier.size(14.dp))
-                    BasicText("This is a private tab. Sheer keeps no settings for sites here, and the camera and microphone are asked about every time.", style = ts(15f, Aura.Muted))
                 } else {
                     Spacer(Modifier.size(8.dp))
                     val off = saved?.trackingOff == true
@@ -187,7 +183,6 @@ fun SitePanel(browser: Browser, backdrop: Backdrop) {
 private fun PermRow(title: String, note: String?, state: Int, enabled: Boolean, onPick: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().topHairline().padding(vertical = 12.dp)) {
         BasicText(title, style = ts(16f, weight = FontWeight.Bold))
-        if (note != null) BasicText(note, style = ts(13f, Aura.Muted))
         Spacer(Modifier.size(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Seg("Ask", state == SiteRules.ASK, enabled) { onPick(SiteRules.ASK) }

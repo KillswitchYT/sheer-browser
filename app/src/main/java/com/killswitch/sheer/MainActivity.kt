@@ -93,25 +93,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        // If the app died last time, say why before starting anything, so the report can be read even if it would die again.
-        val report = CrashLog.pending(this)
-        if (report != null) showReport(report) { start(b) } else start(b)
-    }
-
-    private fun showReport(report: String, then: () -> Unit) {
-        val d = android.app.AlertDialog.Builder(this)
-            .setTitle("Sheer stopped last time")
-            .setMessage(report)
-            .setNeutralButton("Copy", null)
-            .setPositiveButton("Continue") { _, _ -> then() }
-            .setCancelable(false)
-            .create()
-        d.show()
-        // Copy must not close the dialog, so it is wired after show().
-        d.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Sheer crash report", report))
-        }
+        // If the app died last time, keep one line of why in "Recent stops" (Settings > About) and go on. No popup.
+        CrashLog.pending(this)?.let { report -> CrashLog.event(this, "stopped last time: " + report.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(160)) }
+        start(b)
     }
 
     private fun start(b: Bundle?) {

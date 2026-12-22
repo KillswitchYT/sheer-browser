@@ -97,13 +97,12 @@ private fun Block(content: @Composable ColumnScope.() -> Unit) {
     LiquidPanel(glassBackdrop(), Modifier.fillMaxWidth(), overScene = true, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp), content = content)
 }
 
-/** A heading and one quiet line, then the block of that section. */
+/** A heading, then the block of that section. */
 @Composable
 internal fun Section(index: Int, seen: MutableSet<Any>, title: String, sub: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().staggerIn(index, seen.add("set-sec-$index")), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.padding(start = 4.dp, top = 6.dp)) {
             BasicText(title, style = ts(19f, weight = FontWeight.ExtraBold))
-            BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Block(content)
     }
@@ -119,8 +118,6 @@ private fun PrivacyPick(title: String, privateText: String, convenientText: Stri
             Spacer(Modifier.size(6.dp))
             Side("Convenient", !isPrivate) { onPick(false) }
         }
-        Spacer(Modifier.size(6.dp))
-        BasicText(if (isPrivate) privateText else convenientText, style = ts(13f, Aura.Muted))
     }
 }
 
@@ -142,7 +139,6 @@ private fun Choice(title: String, sub: String?, selected: Boolean, first: Boolea
     ) {
         Column(Modifier.weight(1f)) {
             BasicText(title, style = ts(16f, weight = FontWeight.Bold))
-            if (sub != null) BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Icon(Ic.Check, Aura.AccentText, Modifier.size(22.dp).graphicsLayer { alpha = sel; scaleX = .6f + .4f * sel; scaleY = .6f + .4f * sel })
     }
@@ -157,7 +153,6 @@ internal fun ToggleRow(title: String, sub: String, on: Boolean, first: Boolean, 
     ) {
         Column(Modifier.weight(1f)) {
             BasicText(title, style = ts(16f, weight = FontWeight.Bold))
-            BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Spacer(Modifier.size(14.dp))
         LiquidToggle(selected = { on }, onSelect = onChange, backdrop = glassBackdrop())
@@ -203,13 +198,13 @@ private fun ClearRow(title: String, sub: String, first: Boolean, action: () -> U
             if (done) "Cleared" else if (confirm) "Tap again to confirm" else title,
             style = ts(16f, if (confirm) Aura.Rose else if (done) Aura.Mint else Aura.Text, FontWeight.Bold),
         )
-        BasicText(sub, style = ts(13f, Aura.Muted))
     }
 }
 
-/** A quiet line of status text inside a block. */
+/** A line that says what is happening now (a state, a count). Notes and warnings are not drawn: pass live = true for a state. */
 @Composable
-private fun StatusRow(text: String, first: Boolean) {
+private fun StatusRow(text: String, first: Boolean, live: Boolean = false) {
+    if (!live) return // explanatory notes are not shown; only a line that reports what is happening now
     Column(Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topHairline()).padding(vertical = 14.dp)) {
         BasicText(text, style = ts(15f, Aura.Muted))
     }
@@ -235,9 +230,9 @@ private fun UpdateRows() {
     val ctx = LocalContext.current
     when (val s = Updater.state) {
         is Updater.State.Idle -> LinkRow(Ic.Reload, "Check for updates", true) { Updater.check(ctx) }
-        is Updater.State.Checking -> StatusRow("Checking GitHub...", true)
+        is Updater.State.Checking -> StatusRow("Checking GitHub...", true, live = true)
         is Updater.State.UpToDate -> {
-            StatusRow("You have the newest version (${s.version}).", true)
+            StatusRow("You have the newest version (${s.version}).", true, live = true)
             LinkRow(Ic.Reload, "Check again", false) { Updater.check(ctx) }
         }
         is Updater.State.Available -> {
@@ -245,18 +240,18 @@ private fun UpdateRows() {
             if (s.patch != null) {
                 LinkRow(Ic.Check, "Update now, only ${Updater.mb(s.patch.size)}", false) { Updater.update(ctx, s, false) }
             } else {
-                StatusRow("There is no small update for your version.", false)
+                StatusRow("There is no small update for your version.", false, live = true)
                 LinkRow(Ic.Alert, "Download the whole app, ${Updater.mb(s.manifest.apkSize)}", false) { Updater.update(ctx, s, true) }
             }
         }
         is Updater.State.Working -> ProgressRow(s.label, s.progress, true)
         is Updater.State.NeedPermission -> {
-            StatusRow("Allow Sheer to install updates in the screen that opened, come back, then check again.", true)
+            StatusRow("Allow Sheer to install updates in the screen that opened, come back, then check again.", true, live = true)
             LinkRow(Ic.Reload, "Check for updates", false) { Updater.check(ctx) }
         }
-        is Updater.State.Confirming -> StatusRow("Confirm the update in Android's own prompt.", true)
+        is Updater.State.Confirming -> StatusRow("Confirm the update in Android's own prompt.", true, live = true)
         is Updater.State.Failed -> {
-            StatusRow(s.message, true)
+            StatusRow(s.message, true, live = true)
             LinkRow(Ic.Reload, "Try again", false) { Updater.check(ctx) }
         }
     }
@@ -319,8 +314,7 @@ private fun SettingsSearchBox(query: String, onChange: (String) -> Unit) {
 private fun SearchHitRow(h: SettingsHit, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().pressable(onClick).background(Aura.overlay(.06f), RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 12.dp)) {
         BasicText(h.title, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val line = if (h.title == h.pageTitle) h.sub else h.pageTitle + (if (h.sub.isNotEmpty()) "  ·  " + h.sub else "")
-        BasicText(line, style = ts(13f, Aura.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (h.title != h.pageTitle) BasicText(h.pageTitle, style = ts(13f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -354,7 +348,6 @@ private fun PageHead(page: SetPage, onBack: () -> Unit) {
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BasicText(page.title, style = ts(26f, weight = FontWeight.ExtraBold))
-            BasicText(page.sub, style = ts(14f, Aura.Muted))
         }
     }
 }
@@ -449,10 +442,9 @@ private fun BitwardenGroups(seen: MutableSet<Any>) {
     val busy = Bitwarden.status
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(1, seen, "bw", "Bitwarden") {
-            if (busy != null) StatusRow(busy, true)
+            if (busy != null) StatusRow(busy, true, live = true)
             if (!Bitwarden.hasAccount()) {
                 LinkRow(Ic.Lock, "Add a Bitwarden account", busy == null) { BitwardenAsks.addAccount(ctx) }
-                StatusRow("Works with bitwarden.com, bitwarden.eu and your own server. Your key stays in memory only while the vault is unlocked.", false)
             } else {
                 ValueRow("Account", Bitwarden.email() + " on " + Bitwarden.serverLabel(), busy == null)
                 if (Bitwarden.unlocked()) {
@@ -503,14 +495,10 @@ private fun LocalGroups(seen: MutableSet<Any>) {
     val rows = LocalLogins.rows()
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(1, seen, "local", "Saved on this phone") {
-            if (rows.isEmpty()) StatusRow("Nothing saved yet. Sign in to a site and Sheer keeps the login for next time.", true)
             rows.take(300).forEachIndexed { i, r -> LocalLoginRow(r.host, r.username, i == 0) { loginMenu(ctx, r.id) } }
-            if (rows.size > 300) StatusRow("${rows.size - 300} more are saved but not listed here.", false)
+            if (rows.size > 300) StatusRow("${rows.size - 300} more are saved but not listed here.", false, live = true)
             if (rows.isNotEmpty()) PlainAction("Export saved logins", "Saves a CSV file in Downloads that other password managers can import. It is not encrypted.") { exportAsk(ctx, DataExport.Kind.LOGINS) }
             if (rows.isNotEmpty()) ClearRow("Remove all saved logins", "Cannot be undone.", false) { LocalLogins.clear() }
-        }
-        Group(2, seen, "local", null) {
-            StatusRow("Kept in a file that only this app can read, locked with a key from the phone's secure hardware. There is no master password and no sync: anyone who opens Sheer on your unlocked phone can have these filled.", true)
         }
     }
 }
@@ -522,13 +510,6 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
     var save by remember { mutableStateOf(Bitwarden.saveOn(ctx)) }
     var askUpd by remember { mutableStateOf(Bitwarden.askUpdate(ctx)) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Group(0, seen, "pw", null) {
-            StatusRow(
-                if (Privacy.bitwarden) "Logins are kept in your Bitwarden vault. Where they live is chosen under Browsing preferences."
-                else "Logins are kept on this phone. Where they live is chosen under Browsing preferences.",
-                true,
-            )
-        }
         AnimatedVisibility(Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { BitwardenGroups(seen) }
         AnimatedVisibility(!Privacy.bitwarden, enter = expandVertically(tween(260)) + fadeIn(tween(260)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) { LocalGroups(seen) }
         Group(4, seen, "pw", "Filling and saving") {
@@ -550,23 +531,14 @@ private fun PasswordsPage(seen: MutableSet<Any>) {
 @Composable
 private fun ExportPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
-    val locked = PrivateLock.available(ctx)
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "export", "Save as files") {
-            StatusRow(
-                if (locked) "Each export asks for your fingerprint, face, PIN or pattern first. Files go to Downloads and are not encrypted, so delete them when you are done."
-                else "Set a PIN, pattern or fingerprint in Android settings first. Exports are refused on a phone with no screen lock.",
-                true,
-            )
             PlainAction("Export history", "A CSV file with every page, its title, the last visit and the number of visits.") { exportAsk(ctx, DataExport.Kind.HISTORY) }
             PlainAction("Export bookmarks", "An HTML file with your folders that Firefox, Chrome and Edge can import.") { exportAsk(ctx, DataExport.Kind.BOOKMARKS) }
             PlainAction("Export saved logins", "A CSV file that Firefox, Bitwarden and most password managers can import.") { exportAsk(ctx, DataExport.Kind.LOGINS) }
             PlainAction("Export saved addresses", "A CSV file with every address Sheer saved.") { exportAsk(ctx, DataExport.Kind.ADDRESSES) }
             PlainAction("Export settings", "A JSON file with every Sheer setting, so you can bring them back with Import.") { exportAsk(ctx, DataExport.Kind.SETTINGS) }
             PlainAction("Export everything", "One ZIP file with all of the above, settings included.") { exportAsk(ctx, DataExport.Kind.EVERYTHING) }
-        }
-        Group(1, seen, "export", "Not included") {
-            StatusRow("Payment cards are never exported. Logins kept in Bitwarden stay in Bitwarden: export them from there. Open tabs and Tor mode are not exported. To bring a file back, use Settings > Import.", true)
         }
     }
 }
@@ -582,37 +554,39 @@ private fun AutofillGroups(seen: MutableSet<Any>) {
     val torOn = Tor.on(ctx)
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(5, seen, "pw", "Cards and addresses") {
-            if (torOn) StatusRow("Switched off while Tor mode is on.", true)
-            if (!torOn && !PrivateLock.available(ctx)) StatusRow("This phone has no screen lock Sheer can check (Android 11 or newer with a PIN, pattern or fingerprint), so cards stay off.", true)
-            ToggleRow("Save and fill payment cards", "Sheer asks before saving a card, and asks for your fingerprint or screen lock every time before it fills one. The security code is never saved. Never in private tabs.", cards, !torOn && PrivateLock.available(ctx)) {
-                cards = it; Settings.flag(ctx, "afcards", it); Autofill.applyPrefs(ctx)
+            ToggleRow("Save and fill payment cards", "Sheer asks before saving a card, and asks for your fingerprint or screen lock every time before it fills one. The security code is never saved. Never in private tabs.", cards, true) { want ->
+                if (want && torOn) PageAsks.show(Ask("Not while Tor mode is on", "Turn Tor mode off first.") { _, _, _ -> })
+                else if (want && !PrivateLock.available(ctx)) PageAsks.show(Ask("Cannot turn it on", "Cards need a PIN, pattern or fingerprint on this phone (Android 11 or newer).") { _, _, _ -> })
+                else { cards = want; Settings.flag(ctx, "afcards", want); Autofill.applyPrefs(ctx) }
             }
-            ToggleRow("Save and fill addresses", "Sheer asks before saving an address and asks which one to fill. Kept on this phone only. Never in private tabs.", addr, false) {
-                addr = it; Settings.flag(ctx, "afaddr", it); Autofill.applyPrefs(ctx)
+            ToggleRow("Save and fill addresses", "Sheer asks before saving an address and asks which one to fill. Kept on this phone only. Never in private tabs.", addr, false) { want ->
+                if (want && torOn) PageAsks.show(Ask("Not while Tor mode is on", "Turn Tor mode off first.") { _, _, _ -> })
+                else { addr = want; Settings.flag(ctx, "afaddr", want); Autofill.applyPrefs(ctx) }
             }
             if (Autofill.cardCount() > 0) {
-                StatusRow(Autofill.cardCount().toString() + " saved card" + (if (Autofill.cardCount() == 1) "" else "s") + " on this phone.", false)
+                StatusRow(Autofill.cardCount().toString() + " saved card" + (if (Autofill.cardCount() == 1) "" else "s") + " on this phone.", false, live = true)
                 PlainAction("Delete saved cards", "Removes every saved card from this phone.") {
                     PageAsks.show(Ask("Delete saved cards?", "Every saved card is removed from this phone. This cannot be undone.", "Delete", "Cancel") { yes, _, _ -> if (yes) Autofill.clearCards() })
                 }
             }
             if (Autofill.addressCount() > 0) {
-                StatusRow(Autofill.addressCount().toString() + " saved address" + (if (Autofill.addressCount() == 1) "" else "es") + " on this phone.", false)
+                StatusRow(Autofill.addressCount().toString() + " saved address" + (if (Autofill.addressCount() == 1) "" else "es") + " on this phone.", false, live = true)
                 PlainAction("Delete saved addresses", "Removes every saved address from this phone.") {
                     PageAsks.show(Ask("Delete saved addresses?", "Every saved address is removed from this phone. This cannot be undone.", "Delete", "Cancel") { yes, _, _ -> if (yes) Autofill.clearAddresses() })
                 }
             }
         }
         Group(6, seen, "pw", "Signing in without a password") {
-            if (!Passkeys.supported()) StatusRow("Passkeys need Android 14 or newer.", true)
-            ToggleRow("Passkeys", "Sign in to sites with a key kept by Android's own password manager instead of a password. Which manager holds your keys is chosen in Android settings.", keys, Passkeys.supported()) {
-                keys = it; Settings.flag(ctx, "passkeys", it); Passkeys.apply(ctx)
+            ToggleRow("Passkeys", "Sign in to sites with a key kept by Android's own password manager instead of a password. Which manager holds your keys is chosen in Android settings.", keys, true) { want ->
+                if (want && !Passkeys.supported()) PageAsks.show(Ask("Cannot turn it on", "Passkeys need Android 14 or newer.") { _, _, _ -> })
+                else if (want && torOn) PageAsks.show(Ask("Not while Tor mode is on", "Turn Tor mode off first.") { _, _, _ -> })
+                else { keys = want; Settings.flag(ctx, "passkeys", want); Passkeys.apply(ctx) }
             }
         }
     }
 }
 
-/** The Tor mode page: the switch, the state of Tor, and plain words about what it does and does not do. */
+/** The Tor mode page: the switch and the state of Tor. What it does and does not do is in HANDOFF section 37. */
 @Composable
 private fun TorPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
@@ -643,24 +617,10 @@ private fun TorPage(seen: MutableSet<Any>) {
                         Tor.State.FAILED -> "Failed: " + Tor.detail + " Pages stay blocked."
                     },
                     false,
+                    live = true,
                 )
                 if (state == Tor.State.FAILED) PlainAction("Try again", "Stops Tor and starts it again.") { Tor.set(ctx, false); Tor.set(ctx, true) }
             }
-        }
-        Group(1, seen, "tor", "Forced on while Tor mode is on") {
-            StatusRow(
-                "Strict tracking protection, resist fingerprinting, HTTPS only, WebRTC off, no location, no web notifications, no dangerous-site list lookups, " +
-                    "no DNS provider (Tor looks names up), no password, card or address filling, no passkeys, no history, private tabs only.",
-                true,
-            )
-        }
-        Group(2, seen, "tor", "What it does not do") {
-            StatusRow(
-                "It hides your address and the sites you visit from the network you are on, and your address from the sites. It does not make you look like every other Tor Browser user: " +
-                    "Sheer uses the stock engine, so a site that fingerprints phones can still tell yours apart over time. Logging in to an account in Tor mode ties that visit to you. " +
-                    "Your network can still see that you use Tor. If your network blocks Tor, it will not connect: bridges are not built in yet.",
-                true,
-            )
         }
     }
 }
@@ -1040,7 +1000,6 @@ private fun UpdatesPage(seen: MutableSet<Any>) {
             } else {
                 LinkRow(Ic.Lock, "Add a GitHub token", true) { askToken(ctx) { has = GhToken.has(ctx) } }
             }
-            StatusRow("Only needed if the repository is private. Make a fine-grained token for the sheer-browser repository only, with Contents set to read only and nothing else. A token that can write would let anyone who gets into this phone change the app.", false)
         }
     }
 }
@@ -1074,7 +1033,6 @@ private fun ImportRows(browser: Browser) {
     LinkRow(Ic.Star, "Bookmarks file (.html)", false) { Importer.bookmarksHtml(ctx, browser) }
     LinkRow(Ic.Clock, "History and bookmarks (places.sqlite)", false) { Importer.places(ctx, browser) }
     LinkRow(Ic.Lock, "Passwords file (.csv), into Bitwarden", false) { Importer.passwords(ctx, browser) }
-    StatusRow("On the PC, with Firefox Sync on: export bookmarks (Bookmarks, Manage bookmarks, Import and Backup, Export to HTML), close Firefox and copy places.sqlite from your profile folder (about:support shows it), and export logins from about:logins. Copy the files to this phone. Cookies, open tabs and extensions cannot be moved.", false)
 }
 
 // ---------------------------------------------------------------- the hub
@@ -1261,7 +1219,6 @@ private fun PlainAction(title: String, sub: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().pressable(onClick).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             BasicText(title, style = ts(16f, weight = FontWeight.Bold))
-            BasicText(sub, style = ts(13f, Aura.Muted))
         }
         Spacer(Modifier.size(12.dp))
         Icon(Ic.Chevron, Aura.Muted, Modifier.size(16.dp))

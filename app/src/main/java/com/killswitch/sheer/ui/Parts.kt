@@ -64,7 +64,6 @@ fun selectAnim(on: Boolean): State<Float> = animateFloatAsState(if (on) 1f else 
 fun PageTitle(title: String, sub: String? = null, modifier: Modifier = Modifier) {
     Column(modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicText(title, style = ts(26f, weight = FontWeight.ExtraBold))
-        if (sub != null) BasicText(sub, style = ts(14f, Aura.Muted))
     }
 }
 
@@ -138,13 +137,12 @@ fun TextAction(text: String, onClick: () -> Unit, color: Color = Aura.Muted, mod
     Box(modifier.pressable(onClick).padding(horizontal = 8.dp, vertical = 10.dp)) { BasicText(text, style = ts(14f, color, FontWeight.Bold)) }
 }
 
-/** Empty state: says what this screen is for and offers the next step right there. Left aligned, no box. */
+/** Empty state: a title and, when there is a next step, a button. No explanation text. Left aligned, no box. */
 @Composable
 fun EmptyState(icon: Ic, title: String, body: String, actionText: String? = null, onAction: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 36.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, Aura.Muted, Modifier.size(36.dp))
         BasicText(title, style = ts(22f, weight = FontWeight.ExtraBold))
-        BasicText(body, style = ts(15f, Aura.Muted))
         if (actionText != null) { Spacer(Modifier.height(6.dp)); AccentPill(actionText, onAction) }
     }
 }

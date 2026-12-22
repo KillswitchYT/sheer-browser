@@ -75,8 +75,6 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
             Icon(Ic.Private, Aura.Muted, Modifier.size(32.dp))
             Spacer(Modifier.height(12.dp))
             BasicText("Private tab", style = ts(32f))
-            Spacer(Modifier.height(8.dp))
-            BasicText("No history, no cookies and no saved tabs from this tab. Close all private tabs in Tabs to wipe it.", style = ts(15f, Aura.Muted))
         }
         return
     }
@@ -169,7 +167,6 @@ fun StartPage(browser: Browser, tab: BTab, topInset: Dp, bottomInset: Dp) {
                         BasicText(s.host, Modifier.weight(1f), style = ts(14f, Aura.Muted).copy(textAlign = TextAlign.End), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (sites.isEmpty()) BasicText("Sites you visit often show up here", Modifier.padding(24.dp), style = ts(15f, Aura.Muted))
                 if (sites.size > ROWS_SHOWN) {
                     Hairline()
                     Box(Modifier.fillMaxWidth().height(56.dp).pressable { expanded = !expanded }.padding(horizontal = 24.dp), contentAlignment = Alignment.CenterStart) {

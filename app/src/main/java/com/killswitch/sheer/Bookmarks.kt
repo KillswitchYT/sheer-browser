@@ -97,6 +97,37 @@ object Bookmarks {
     }
 
     /** Adds many at once (an import). Pages already kept stay as they are. [done] gets how many were new, on the main thread. */
+    /**
+     * Imports bookmarks with their folders. A folder with the same name is reused and a missing one is made. A bookmark that is already here is left
+     * where it is. [done] gets how many were new.
+     */
+    fun importRows(c: Context, rows: List<DataExportFormat.BookmarkRow>, done: (Int) -> Unit) {
+        io.execute {
+            var n = 0
+            runCatching {
+                val d = db(c)
+                d.beginTransaction()
+                try {
+                    val ids = HashMap<String, Int>()
+                    d.rawQuery("SELECT id, name FROM folders", null).use { cur -> while (cur.moveToNext()) ids.putIfAbsent(cur.getString(1), cur.getInt(0)) }
+                    val st = d.compileStatement("INSERT OR IGNORE INTO marks(url, title, added, folder) VALUES(?, ?, ?, ?)")
+                    for (r in rows) {
+                        val folder = if (r.folder.isEmpty()) 0 else ids.getOrPut(r.folder) {
+                            val fs = d.compileStatement("INSERT INTO folders(name) VALUES(?)")
+                            fs.bindString(1, r.folder)
+                            fs.executeInsert().toInt()
+                        }
+                        st.clearBindings(); st.bindString(1, r.url); st.bindString(2, r.title); st.bindLong(3, r.added); st.bindLong(4, folder.toLong())
+                        if (st.executeInsert() != -1L) n++
+                    }
+                    d.setTransactionSuccessful()
+                } finally { d.endTransaction() }
+                changed()
+            }
+            main.post { done(n) }
+        }
+    }
+
     fun addAll(c: Context, items: List<Mark>, done: (Int) -> Unit) {
         io.execute {
             var n = 0

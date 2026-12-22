@@ -23,7 +23,7 @@ WORDS = {
     'BROWSING': 'default browser zoom language css style pull refresh picture in picture links apps cookie banner homepage widget',
     'SITES': 'permissions camera microphone location notifications autoplay',
     'DOWNLOADS': 'files download folder fast',
-    'IMPORT': 'firefox bookmarks history passwords import',
+    'IMPORT': 'firefox bookmarks history passwords import restore backup choose export settings logins addresses zip json',
     'CLEAR': 'delete history cookies cache data wipe',
     'PERFORMANCE': 'speed scroll test frame lag',
     'UPDATES': 'update version github patch',

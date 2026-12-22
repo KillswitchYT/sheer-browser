@@ -4,6 +4,7 @@ import com.killswitch.sheer.Langs
 import com.killswitch.sheer.Dns
 import com.killswitch.sheer.Autofill
 import com.killswitch.sheer.DataExport
+import com.killswitch.sheer.DataImport
 import com.killswitch.sheer.CustomEngines
 import com.killswitch.sheer.Passkeys
 import com.killswitch.sheer.Tor
@@ -278,7 +279,7 @@ private enum class SetPage(val title: String, val icon: Ic, val sub: String) {
     BROWSING("Pages and links", Ic.World, "Page gestures, video, and links that belong to other apps."),
     SITES("Site permissions", Ic.Check, "What sites may use, the answers Sheer saved for them, and tracking exceptions. Each can be undone."),
     DOWNLOADS("Downloads", Ic.Download, "Files a page sends you land in the Downloads folder."),
-    IMPORT("Import from Firefox", Ic.File, "Firefox for Android has no export, so these take files made on a PC."),
+    IMPORT("Import", Ic.File, "Bring in history, bookmarks, logins, addresses and settings from a file. You choose what."),
     CLEAR("Clear browsing data", Ic.Trash, "History is in the History tab. Cookies can be removed here but not listed."),
     PERFORMANCE("Performance and tests", Ic.Setup, "Switches for finding what makes scrolling heavy, and the tools to measure it."),
     UPDATES("Updates", Ic.Reload, "Only when you tap. GitHub can see your IP address while it checks."),
@@ -561,10 +562,11 @@ private fun ExportPage(seen: MutableSet<Any>) {
             PlainAction("Export bookmarks", "An HTML file with your folders that Firefox, Chrome and Edge can import.") { exportAsk(ctx, DataExport.Kind.BOOKMARKS) }
             PlainAction("Export saved logins", "A CSV file that Firefox, Bitwarden and most password managers can import.") { exportAsk(ctx, DataExport.Kind.LOGINS) }
             PlainAction("Export saved addresses", "A CSV file with every address Sheer saved.") { exportAsk(ctx, DataExport.Kind.ADDRESSES) }
-            PlainAction("Export everything", "One ZIP file with all of the above.") { exportAsk(ctx, DataExport.Kind.EVERYTHING) }
+            PlainAction("Export settings", "A JSON file with every Sheer setting, so you can bring them back with Import.") { exportAsk(ctx, DataExport.Kind.SETTINGS) }
+            PlainAction("Export everything", "One ZIP file with all of the above, settings included.") { exportAsk(ctx, DataExport.Kind.EVERYTHING) }
         }
         Group(1, seen, "export", "Not included") {
-            StatusRow("Payment cards are never exported. Logins kept in Bitwarden stay in Bitwarden: export them from there.", true)
+            StatusRow("Payment cards are never exported. Logins kept in Bitwarden stay in Bitwarden: export them from there. Open tabs and Tor mode are not exported. To bring a file back, use Settings > Import.", true)
         }
     }
 }
@@ -1068,7 +1070,8 @@ private fun AboutPage(seen: MutableSet<Any>, onNotice: (String, String) -> Unit)
 @Composable
 private fun ImportRows(browser: Browser) {
     val ctx = LocalContext.current
-    LinkRow(Ic.Star, "Bookmarks file (.html)", true) { Importer.bookmarksHtml(ctx, browser) }
+    LinkRow(Ic.File, "Sheer export or another export file, you choose what", true) { DataImport.start(ctx, browser) }
+    LinkRow(Ic.Star, "Bookmarks file (.html)", false) { Importer.bookmarksHtml(ctx, browser) }
     LinkRow(Ic.Clock, "History and bookmarks (places.sqlite)", false) { Importer.places(ctx, browser) }
     LinkRow(Ic.Lock, "Passwords file (.csv), into Bitwarden", false) { Importer.passwords(ctx, browser) }
     StatusRow("On the PC, with Firefox Sync on: export bookmarks (Bookmarks, Manage bookmarks, Import and Backup, Export to HTML), close Firefox and copy places.sqlite from your profile folder (about:support shows it), and export logins from about:logins. Copy the files to this phone. Cookies, open tabs and extensions cannot be moved.", false)
@@ -1094,7 +1097,7 @@ private fun summaryOf(page: SetPage): String {
         SetPage.SITES -> "Location, camera, microphone, notifications"
         SetPage.BROWSING -> when (Settings.linkApps(ctx)) { 0 -> "Ask before opening other apps"; 1 -> "Open other apps"; else -> "Never open other apps" }
         SetPage.DOWNLOADS -> if (Settings.askDownload(ctx)) "Asks first" else "Saves at once"
-        SetPage.IMPORT -> "Bookmarks, history, passwords"
+        SetPage.IMPORT -> "Choose what to bring in"
         SetPage.CLEAR -> "History, cookies, cache"
         SetPage.PERFORMANCE -> "Smoothness and tests"
         SetPage.UPDATES -> when (val s = Updater.state) {

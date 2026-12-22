@@ -104,4 +104,22 @@ object Settings {
     fun privateLock(c: Context) = int(c, "privlock", 0) == 1
 
     fun flag(c: Context, k: String, on: Boolean) = setInt(c, k, if (on) 1 else 0)
+
+    /** The settings that go in an export (the keys listed in [SettingsCodec]), as they are saved now. Open tabs, counters and ids are not among them. */
+    fun exportable(c: Context): Pair<Map<String, Int>, Map<String, String>> {
+        val ints = HashMap<String, Int>()
+        val strs = HashMap<String, String>()
+        for ((k, v) in p(c).all) {
+            if (k in SettingsCodec.INT_KEYS && v is Int) ints[k] = v else if (k in SettingsCodec.STRING_KEYS && v is String) strs[k] = v
+        }
+        return ints to strs
+    }
+
+    /** Saves imported settings in one go. They were already checked by [SettingsCodec.parse]. */
+    fun applyImported(c: Context, s: SettingsCodec.Parsed) {
+        val e = p(c).edit()
+        s.ints.forEach { (k, v) -> e.putInt(k, v) }
+        s.strings.forEach { (k, v) -> e.putString(k, v) }
+        e.apply()
+    }
 }

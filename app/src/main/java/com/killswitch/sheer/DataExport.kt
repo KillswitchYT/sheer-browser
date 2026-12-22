@@ -17,7 +17,7 @@ import android.widget.Toast
  */
 object DataExport {
     enum class Kind(val label: String) {
-        HISTORY("history"), BOOKMARKS("bookmarks"), LOGINS("saved logins"), ADDRESSES("saved addresses"), EVERYTHING("data"),
+        HISTORY("history"), BOOKMARKS("bookmarks"), LOGINS("saved logins"), ADDRESSES("saved addresses"), SETTINGS("settings"), EVERYTHING("data"),
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -57,6 +57,12 @@ object DataExport {
         return if (rows.isEmpty()) null else Part(DataExportFormat.fileName("addresses", date, "csv"), "text/csv", DataExportFormat.addressesCsv(rows).toByteArray(Charsets.UTF_8), rows.size)
     }
 
+    private fun settings(app: Context, date: String): Part? {
+        val (ints, strs) = Settings.exportable(app)
+        if (ints.isEmpty() && strs.isEmpty()) return null
+        return Part(DataExportFormat.fileName("settings", date, "json"), "application/json", SettingsCodec.encode(ints, strs).toByteArray(Charsets.UTF_8), ints.size + strs.size)
+    }
+
     /** Reads and writes in the background. Only called after the person was confirmed. */
     private fun write(app: Context, kind: Kind) {
         Thread {
@@ -67,7 +73,8 @@ object DataExport {
                     Kind.BOOKMARKS -> listOfNotNull(bookmarks(app, date))
                     Kind.LOGINS -> listOfNotNull(logins(date))
                     Kind.ADDRESSES -> listOfNotNull(addresses(date))
-                    Kind.EVERYTHING -> listOfNotNull(history(app, date), bookmarks(app, date), logins(date), addresses(date))
+                    Kind.SETTINGS -> listOfNotNull(settings(app, date))
+                    Kind.EVERYTHING -> listOfNotNull(history(app, date), bookmarks(app, date), logins(date), addresses(date), settings(app, date))
                 }
                 if (parts.isEmpty()) { toast(app, "Nothing to export"); return@Thread }
                 val out = if (kind == Kind.EVERYTHING) {

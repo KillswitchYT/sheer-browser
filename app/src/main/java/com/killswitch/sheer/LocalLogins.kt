@@ -165,6 +165,22 @@ object LocalLogins {
         return msg
     }
 
+    /** Adds logins from an import. One with the same site and user name is left alone (its password is not replaced). Returns how many were added. */
+    fun importAll(list: List<FirefoxImport.Login>): Int {
+        val now = System.currentTimeMillis()
+        var n = 0
+        synchronized(lock) {
+            for (l in list) {
+                if (items.size >= 5000) break
+                if (items.any { it.origin.equals(l.url, ignoreCase = true) && it.username == l.username }) continue
+                items.add(Item(java.util.UUID.randomUUID().toString(), l.url, l.username, l.password, now, now))
+                n++
+            }
+        }
+        if (n > 0) persist()
+        return n
+    }
+
     /** A copy of every login, for the screen and for export. */
     fun all(): List<Item> = synchronized(lock) { items.map { Item(it.id, it.origin, it.username, it.password, it.created, it.used) } }
 

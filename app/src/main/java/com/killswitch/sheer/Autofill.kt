@@ -192,6 +192,21 @@ object Autofill {
         return msg
     }
 
+    /** Adds addresses from an import. One for the same person and street is left alone. Returns how many were added. */
+    fun importAddresses(list: List<AutofillCodec.Addr>): Int {
+        var n = 0
+        synchronized(lock) {
+            for (a in list) {
+                if (addrs.size >= AutofillCodec.MAX_ADDRESSES) break
+                if (addrs.any { it.sameAs(a) }) continue
+                addrs.add(a)
+                n++
+            }
+        }
+        if (n > 0) persistAddrs()
+        return n
+    }
+
     fun deleteCard(id: String) { synchronized(lock) { cards.removeAll { it.id == id } }; persistCards() }
     fun deleteAddress(id: String) { synchronized(lock) { addrs.removeAll { it.id == id } }; persistAddrs() }
     fun clearCards() { synchronized(lock) { cards.clear() }; persistCards() }

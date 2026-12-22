@@ -571,6 +571,7 @@ fun main() {
     tabTests()
     autofillTests()
     exportTests()
+    dataImportTests()
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)

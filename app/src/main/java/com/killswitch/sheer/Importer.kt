@@ -23,9 +23,9 @@ object Importer {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "import-io").also { it.isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
-    private fun say(title: String, message: String) { main.post { PageAsks.show(Ask(title, message) { _, _, _ -> }) } }
+    internal fun say(title: String, message: String) { main.post { PageAsks.show(Ask(title, message) { _, _, _ -> }) } }
 
-    private fun work(what: String, block: () -> Unit) {
+    internal fun work(what: String, block: () -> Unit) {
         io.execute {
             try { block() } catch (t: Throwable) {
                 Log.w(TAG, "$what failed", t)
@@ -34,7 +34,7 @@ object Importer {
         }
     }
 
-    private fun pick(browser: Browser, then: (Uri) -> Unit) {
+    internal fun pick(browser: Browser, then: (Uri) -> Unit) {
         val p = browser.filePicker
         if (p == null) { say("Cannot open files", "The file picker is not ready. Try again in a moment."); return }
         p(arrayOf("*/*"), false) { uris -> uris.firstOrNull()?.let(then) }

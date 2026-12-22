@@ -1,0 +1,81 @@
+name: Friends APK
+
+# Builds the copy of Sheer that is made to show to other people: no updater, no About page. It never touches the main project's releases
+# or logs: its own release tag is friends-apk and its own log branch is friends-logs.
+on:
+  workflow_dispatch:
+  push:
+    branches: [friends]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: friends-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SHEER_KEYSTORE_B64: ${{ secrets.SHEER_KEYSTORE_B64 }}
+      SHEER_KEYSTORE_PASSWORD: ${{ secrets.SHEER_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Prepare Android SDK
+        continue-on-error: true
+        run: |
+          {
+            SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            echo "SDK=$SDK  java=$(java -version 2>&1 | head -1)"
+            SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SM" --licenses > /dev/null || yes | sudo env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "$SM" --licenses > /dev/null || true
+            echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          } 2>&1 | tee sdk.log
+
+      - name: Load the signing key
+        run: |
+          if [ -z "$SHEER_KEYSTORE_B64" ] || [ -z "$SHEER_KEYSTORE_PASSWORD" ]; then
+            echo "The signing secrets are not set on this repo. Not building." | tee build.log
+            exit 1
+          fi
+          echo "$SHEER_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/sheer.keystore"
+          echo "SHEER_KEYSTORE=$RUNNER_TEMP/sheer.keystore" >> "$GITHUB_ENV"
+
+      - name: Build the app (optimized)
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Publish the APK
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          REPO="${{ github.repository }}"
+          cp app/build/outputs/apk/release/app-release.apk Sheer.apk
+          gh release delete friends-apk --cleanup-tag -y --repo "$REPO" 2>/dev/null || true
+          gh release create friends-apk Sheer.apk --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
+            --title "Sheer for friends" --notes "Built from commit ${GITHUB_SHA::7}. No updater, no About page."
+
+      - name: Publish the build log to branch friends-logs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/fl && cd /tmp/fl && git init -q -b friends-logs
+          git config user.name "ci"; git config user.email "ci@users.noreply.github.com"
+          cp "$GITHUB_WORKSPACE"/build.log . 2>/dev/null || echo "no build log" > build.log
+          grep -E '^(e: |FAILURE|\* What went wrong|BUILD |> Task .* FAILED)' build.log | head -80 > errors.txt || true
+          echo "run ${{ github.run_number }}, commit ${GITHUB_SHA::7}, job status ${{ job.status }}" > run.txt
+          git add -A; git commit -q -m "friends build ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:friends-logs || true

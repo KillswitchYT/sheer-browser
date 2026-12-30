@@ -5,10 +5,19 @@
 
 const APP = 'sheerMedia';
 const SKIP_HOST = /(^|\.)(googlevideo|youtube|youtube-nocookie|ytimg)\.com$/i;
-const PIECE_PATH = /\.(ts|m4s|cmfv|cmfa|vtt|srt|webvtt|aac)$/;
-const PIECE_TYPE = /^(video\/mp2t|video\/iso\.segment|audio\/aac|audio\/aacp|application\/x-mpegurl-segment)$/;
-const FILE_PATH = /\.(mp4|m4v|mov|webm|mkv|flv|avi|mp3|m4a|ogg|oga|opus|wav|flac)$/;
-const GENERIC_TYPE = /^(application|binary)\/octet-stream$/;
+// Never worth listing on their own: parts of a stream that cannot play alone, and subtitles.
+const PIECE_PATH = /\.(m4s|cmfv|cmfa|vtt|srt|webvtt)$/;
+const PIECE_TYPE = /^(video\/iso\.segment|application\/x-mpegurl-segment)$/;
+// These are pieces of a stream when the page has loaded a playlist, and ordinary files when it has not.
+const LOOSE_PIECE_PATH = /\.(ts|aac)$/;
+const LOOSE_PIECE_TYPE = /^(video\/mp2t|audio\/aac|audio\/aacp)$/;
+const AUDIO_EXT = 'mp3|mp2|mpa|mpga|m4a|m4b|m4p|m4r|aac|aax|adt|adts|ogg|oga|mogg|opus|spx|wav|flac|aif|aiff|aifc|amr|awb|ape|wma|wv|tta|ra|au|snd|caf|mid|midi|mka|weba|f4a|f4b|ac3|eac3';
+const VIDEO_EXT = 'mp4|m4v|mov|qt|webm|mkv|mk3d|flv|f4v|f4p|avi|divx|vob|ogv|wmv|asf|amv|rm|rmvb|mpg|mpeg|mpe|mpv|mpg4|m2v|mts|m2ts|m2t|3gp|3g2|3gpp|3gpp2|mxf|nsv|ivf|ts';
+const FILE_PATH = new RegExp('\\.(' + VIDEO_EXT + '|' + AUDIO_EXT + ')$');
+const AUDIO_PATH = new RegExp('\\.(' + AUDIO_EXT + ')$');
+const FILE_TYPE = /^(video\/|audio\/|application\/(ogg|mp4)$)/;
+const GENERIC_TYPE = /^$|^(application|binary)\/(octet-stream|force-download|x-download|download)$/;
+const MIN_AUDIO = 20 * 1024;
 const MIN_FILE = 150 * 1024;
 const recent = new Map();
 
@@ -27,7 +36,7 @@ const SLICE_HOST = /(^|\.)(fbcdn\.net|cdninstagram\.com)$/i;
 function wholeAddress(u) {
   const q = u.indexOf('?');
   if (q < 0) return u;
-  const keep = u.slice(q + 1).split('#')[0].split('&').filter(function (p) { return !/^(bytestart|byteend)=/.test(p); });
+  const keep = u.slice(q + 1).split('#')[0].split('&').filter(function (p) { return !/^(bytestart|byteend)=|^range=\d+-\d*$/.test(p); });
   return u.slice(0, q) + (keep.length ? '?' + keep.join('&') : '');
 }
 
@@ -40,6 +49,15 @@ function workerPage(d) {
   let found = null;
   for (const entry of pages) if (entry[1].origin === origin) found = { tab: entry[0], url: entry[1].url };
   return found;
+}
+
+// Tabs that have loaded a playlist or a manifest.
+const streaming = new Set();
+
+// The file name a download header suggests, lower case.
+function namedIn(disposition) {
+  const m = /filename\*?\s*=\s*(?:utf-8''|")?([^";]+)/i.exec(disposition || '');
+  return m ? m[1].trim().toLowerCase() : '';
 }
 
 function onHeaders(d) {
@@ -56,18 +74,31 @@ function onHeaders(d) {
   const type = (h['content-type'] || '').split(';')[0].trim().toLowerCase();
   const path = url.pathname.toLowerCase();
   if (PIECE_PATH.test(path) || PIECE_TYPE.test(type)) return;
+  if ((LOOSE_PIECE_PATH.test(path) || LOOSE_PIECE_TYPE.test(type)) && streaming.has(tab)) return;
 
   let kind = null;
-  if (/\.m3u8$/.test(path) || /mpegurl/.test(type)) kind = 'hls';
+  let mime = type;
+  if (/\.m3u8$/.test(path) || /mpegurl|m3u8/.test(type)) kind = 'hls';
   else if (/\.mpd$/.test(path) || /dash\+xml/.test(type)) kind = 'dash';
-  else if (/^(video|audio)\//.test(type) || (FILE_PATH.test(path) && GENERIC_TYPE.test(type))) kind = 'file';
+  else if (FILE_TYPE.test(type) || (FILE_PATH.test(path) && GENERIC_TYPE.test(type))) kind = 'file';
+  else if (GENERIC_TYPE.test(type)) {
+    const name = namedIn(h['content-disposition']);
+    if (FILE_PATH.test(name)) {
+      kind = 'file';
+      mime = (AUDIO_PATH.test(name) ? 'audio/' : 'video/') + name.slice(name.lastIndexOf('.') + 1);
+    }
+  }
   if (!kind) return;
+  if (kind !== 'file') streaming.add(tab);
 
-  const sliced = SLICE_HOST.test(url.hostname) && /[?&]byte(start|end)=/.test(d.url);
+  // A slice of a file (the range is in the address): list the whole file instead.
+  const slices = SLICE_HOST.test(url.hostname) && /[?&]byte(start|end)=/.test(d.url);
+  const sliced = kind === 'file' && (slices || /[?&]range=\d+-\d*(&|#|$)/.test(d.url));
   const address = sliced ? wholeAddress(d.url) : d.url;
   // The size a slice announces is the slice's own, so it says nothing about the whole.
   const size = sliced ? -1 : sizeOf(h);
-  if (kind === 'file' && ((size >= 0 && size < MIN_FILE) || url.searchParams.has('range'))) return;
+  const audio = /^audio\//.test(mime) || AUDIO_PATH.test(path);
+  if (kind === 'file' && size >= 0 && size < (audio ? MIN_AUDIO : MIN_FILE)) return;
 
   const key = tab + '|' + address;
   const now = Date.now();
@@ -76,13 +107,15 @@ function onHeaders(d) {
   if (recent.size > 3000) recent.clear();
 
   const anc = d.frameAncestors;
-  const page = worker ? worker.url : anc && anc.length ? anc[anc.length - 1].url : (d.documentUrl || d.originUrl || '');
-  browser.runtime.sendNativeMessage(APP, { kind: kind, url: address, mime: type, size: size, tab: tab, page: page }).catch(function () {});
+  // A file opened by its own address is its own page.
+  const page = worker ? worker.url : d.type === 'main_frame' ? d.url
+    : anc && anc.length ? anc[anc.length - 1].url : (d.documentUrl || d.originUrl || '');
+  browser.runtime.sendNativeMessage(APP, { kind: kind, url: address, mime: mime, size: size, tab: tab, page: page }).catch(function () {});
 }
 
 browser.webRequest.onHeadersReceived.addListener(
   onHeaders,
-  { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other', 'object'] },
+  { urls: ['<all_urls>'], types: ['main_frame', 'sub_frame', 'media', 'xmlhttprequest', 'other', 'object'] },
   ['responseHeaders']
 );
 
@@ -92,6 +125,7 @@ if (browser.webNavigation && browser.webNavigation.onBeforeNavigate) {
     if (d.frameId !== 0) return;
     const prefix = d.tabId + '|';
     for (const k of Array.from(recent.keys())) if (k.startsWith(prefix)) recent.delete(k);
+    streaming.delete(d.tabId);
   });
 }
 

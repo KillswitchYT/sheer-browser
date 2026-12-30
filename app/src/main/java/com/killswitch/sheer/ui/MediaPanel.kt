@@ -80,7 +80,6 @@ private fun MediaEntry(browser: Browser, tab: BTab, item: MediaItem, close: (() 
                 }
             }
         }
-        else -> MediaRow("Stream (DASH)", "This kind of stream can't be saved yet.", null) {}
     }
 }
 

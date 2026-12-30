@@ -37,7 +37,6 @@ object Media {
     private const val APP = "sheerMedia"
     const val FILE = 0
     const val HLS = 1
-    const val DASH = 2
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -93,8 +92,8 @@ object Media {
         Log.i("SheerMedia", "listening")
     }
 
-    /** True when there is something to offer: not hidden, not unsavable, and not a kind this app cannot save yet. */
-    fun ready(i: MediaItem): Boolean = !i.hidden && i.problem == null && i.kind != DASH
+    /** True when there is something to offer: not hidden and not unsavable. */
+    fun ready(i: MediaItem): Boolean = !i.hidden && i.problem == null
 
     private fun found(m: JSONObject?) {
         val b = browser ?: return
@@ -102,7 +101,7 @@ object Media {
         val kind = when (m.optString("kind")) {
             "file" -> FILE
             "hls" -> HLS
-            "dash" -> DASH
+            "dash" -> HLS // read and saved the same way
             else -> return
         }
         val url = m.optString("url")
@@ -136,17 +135,23 @@ object Media {
         return b.tabs.firstOrNull { MediaName.site(it.url) == site }
     }
 
-    /** Reads an HLS playlist once, to see whether it offers qualities or is a single stream, and whether it can be saved at all. */
+    /** Reads an HLS playlist or DASH manifest once, to see whether it offers qualities or is a single stream, and whether it can be saved at all. */
     private fun read(tab: BTab, item: MediaItem) {
         val c = app ?: return
         Thread {
             try {
                 val referer = item.page.ifEmpty { tab.url }
-                val text = Net.text(c, item.url, referer, true)
-                if (Hls.isMaster(text)) {
-                    val master = Hls.master(text, item.url)
+                val text = Net.text(c, item.url, referer, true, tab.incognito)
+                val dash = if (Dash.isDash(text)) Dash.read(text, item.url) else null
+                if (dash != null || Hls.isMaster(text)) {
+                    val master = dash?.master ?: Hls.master(text, item.url)
                     main.post {
-                        if (master.variants.isEmpty()) {
+                        item.seconds = dash?.seconds ?: 0.0
+                        if (dash?.protected == true) {
+                            item.problem = "Protected stream (DRM). It can't be saved."
+                        } else if (dash?.live == true) {
+                            item.problem = "A live stream. Live streams can't be saved yet."
+                        } else if (master.variants.isEmpty()) {
                             item.problem = "This stream lists nothing to save."
                         } else {
                             item.audio = master.audio

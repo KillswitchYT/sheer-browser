@@ -4,6 +4,7 @@ import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.BitsHex
 import com.killswitch.sheer.Chunked
+import com.killswitch.sheer.Dash
 import com.killswitch.sheer.Direct
 import com.killswitch.sheer.JoinProblem
 import com.killswitch.sheer.Merger
@@ -577,6 +578,7 @@ fun main() {
     exportTests()
     dataImportTests()
     fastTests()
+    dashTests()
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)
@@ -630,4 +632,55 @@ fun fastTests() {
                 same && ms < 3500 && srv.ranged.get() > Chunked.count(data.size.toLong()))
         } finally { f.delete(); srv.stop() }
     }
+}
+
+fun dashTests() {
+    val url = "https://a.test/v/m.mpd?t=1"
+    fun mpd(body: String, attrs: String = "type=\"static\" mediaPresentationDuration=\"PT10S\"") =
+        "<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" $attrs>$body</MPD>"
+    check("durations are read", Dash.duration("PT1H2M3.5S") == 3723.5 && Dash.duration("P0Y0M0DT0H3M30.000S") == 210.0 && Dash.duration("") == 0.0)
+
+    val numbered = mpd("""<BaseURL>media/</BaseURL><Period>
+        <AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="1000" duration="4000" startNumber="1" initialization="${'$'}RepresentationID${'$'}/init.mp4" media="${'$'}RepresentationID${'$'}/${'$'}Number%03d${'$'}.m4s"/>
+          <Representation id="lo" bandwidth="100" width="640" height="360"/><Representation id="hi" bandwidth="900" width="1280" height="720"/>
+          <Representation id="hi2" bandwidth="500" width="1280" height="720"/></AdaptationSet>
+        <AdaptationSet mimeType="video/webm"><Representation id="w" bandwidth="9999" height="1080"/></AdaptationSet>
+        <AdaptationSet mimeType="audio/mp4" lang="en"><SegmentTemplate duration="5" media="a-${'$'}Number${'$'}.m4s" initialization="a-init.mp4"/>
+          <Representation id="a1" bandwidth="64"/><Representation id="a2" bandwidth="128"/></AdaptationSet>
+        <AdaptationSet mimeType="text/vtt"><Representation id="t" bandwidth="1"/></AdaptationSet></Period>""")
+    check("a manifest is told from a playlist", Dash.isDash(numbered) && !Dash.isDash("#EXTM3U\n"))
+    val n = Dash.read(numbered, url)
+    check("one entry per height, best first, webm left out",
+        n.master.variants.map { it.height to it.bandwidth } == listOf(720 to 900L, 360 to 100L) && !n.live && !n.protected && n.seconds == 10.0)
+    val video = Dash.media(numbered, n.master.variants[0].url)
+    check("numbered pieces with their header", video.init?.url == "https://a.test/v/media/hi/init.mp4" &&
+        video.segments.map { it.url } == (1..3).map { "https://a.test/v/media/hi/00$it.m4s" } && video.finished)
+    val sound = Dash.media(numbered, n.master.audio.getValue(n.master.variants[0].audioGroup!!))
+    check("the best sound goes with the picture", sound.segments.map { it.url } == listOf("https://a.test/v/media/a-1.m4s", "https://a.test/v/media/a-2.m4s"))
+
+    val timeline = mpd("""<Period><AdaptationSet contentType="video"><Representation id="r" bandwidth="7">
+        <SegmentTemplate timescale="10" media="s${'$'}Time${'$'}_${'$'}Bandwidth${'$'}.m4s"><SegmentTimeline><S t="5" d="20" r="1"/><S d="30" r="-1"/></SegmentTimeline></SegmentTemplate>
+        </Representation></AdaptationSet></Period>""")
+    check("a timeline, with repeats to the end",
+        Dash.media(timeline, "$url#dash=0-0-0").segments.map { it.url.substringAfterLast('/') } == listOf("s5_7.m4s", "s25_7.m4s", "s45_7.m4s", "s75_7.m4s"))
+
+    val listed = mpd("""<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1"><BaseURL>all.mp4</BaseURL>
+        <SegmentList><Initialization range="0-99"/><SegmentURL mediaRange="100-199"/><SegmentURL media="more.m4s"/></SegmentList></Representation></AdaptationSet></Period>""")
+    val l = Dash.media(listed, "$url#dash=0-0-0")
+    check("a list with byte ranges", l.init!!.url.endsWith("/v/all.mp4") && l.init!!.rangeStart == 0L && l.init!!.rangeLength == 100L &&
+        l.segments[0].rangeStart == 100L && l.segments[1].url.endsWith("/v/more.m4s") && l.segments[1].rangeLength <= 0)
+
+    val whole = mpd("""<Period duration="PT1S"><AdaptationSet mimeType="video/mp4"><Representation id="ad"><BaseURL>ad.mp4</BaseURL></Representation></AdaptationSet></Period>
+        <Period duration="PT9S"><AdaptationSet mimeType="audio/mp4"><Representation id="s" bandwidth="96000"><BaseURL>https://b.test/song.m4a</BaseURL><SegmentBase indexRange="0-9"/></Representation></AdaptationSet></Period>""")
+    val w = Dash.read(whole, url)
+    check("the longest period wins, sound only is listed, a single file is one piece",
+        w.master.variants.single().height == 0 && w.master.audio.isEmpty() &&
+            Dash.media(whole, w.master.variants[0].url).let { it.init == null && it.segments.single().url == "https://b.test/song.m4a" })
+
+    check("protected is said, not opened", Dash.read(mpd("""<Period><AdaptationSet mimeType="video/mp4"><ContentProtection/><Representation id="r" bandwidth="1"/></AdaptationSet></Period>"""), url).protected)
+    check("live is said", Dash.read(mpd("""<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1"/></AdaptationSet></Period>""", "type=\"dynamic\""), url).live)
+    check("a document type is refused", runCatching { Dash.read("<!DOCTYPE MPD [<!ENTITY a \"b\">]><MPD/>", url) }.isFailure)
+    check("a local file address is refused", runCatching {
+        Dash.media(mpd("""<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1"><BaseURL>file:///data/x</BaseURL></Representation></AdaptationSet></Period>"""), "$url#dash=0-0-0")
+    }.isFailure)
 }

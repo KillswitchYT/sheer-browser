@@ -34,11 +34,13 @@ object MediaDownload {
 
     private val videoTypes = mapOf(
         "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska",
-        "flv" to "video/x-flv", "avi" to "video/x-msvideo", "ts" to "video/mp2t",
+        "flv" to "video/x-flv", "avi" to "video/x-msvideo", "ts" to "video/mp2t", "wmv" to "video/x-ms-wmv", "3gp" to "video/3gpp",
+        "mpg" to "video/mpeg", "mpeg" to "video/mpeg", "ogv" to "video/ogg", "f4v" to "video/mp4",
     )
     private val audioTypes = mapOf(
         "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "ogg" to "audio/ogg", "oga" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav",
-        "flac" to "audio/flac",
+        "flac" to "audio/flac", "aac" to "audio/aac", "wma" to "audio/x-ms-wma", "amr" to "audio/amr", "ac3" to "audio/ac3",
+        "m4b" to "audio/mp4", "weba" to "audio/webm", "aiff" to "audio/x-aiff", "mid" to "audio/midi",
     )
 
     fun extensionOf(url: String, mime: String): String {
@@ -52,9 +54,11 @@ object MediaDownload {
             m == "video/x-flv" -> "flv"
             m == "audio/mpeg" || m == "audio/mp3" -> "mp3"
             m == "audio/mp4" || m == "audio/x-m4a" -> "m4a"
-            m.startsWith("audio/ogg") -> "ogg"
+            m.startsWith("audio/ogg") || m == "application/ogg" -> "ogg"
+            m == "audio/aac" || m == "audio/aacp" -> "aac"
             m.startsWith("audio/wav") || m == "audio/x-wav" -> "wav"
             m == "audio/flac" -> "flac"
+            (m.startsWith("audio/") || m.startsWith("video/")) && (m.substringAfter('/') in videoTypes || m.substringAfter('/') in audioTypes) -> m.substringAfter('/')
             m.startsWith("audio/") -> "m4a"
             else -> "mp4"
         }
@@ -109,7 +113,8 @@ object MediaDownload {
     }
 
     private fun playlist(app: Context, url: String, referer: String, incognito: Boolean): Hls.Media {
-        val m = Hls.media(Net.text(app, url, referer, true, incognito), url)
+        val text = Net.text(app, url, referer, true, incognito)
+        val m = if (Dash.isDash(text)) Dash.media(text, url) else Hls.media(text, url)
         if (m.protected) throw IOException("Protected stream (DRM)")
         if (!m.finished) throw IOException("A live stream")
         if (m.segments.isEmpty()) throw IOException("Nothing to save in this stream")
@@ -148,7 +153,7 @@ object MediaDownload {
         } else {
             if (transfer.cancelled) throw IOException("cancelled")
             ready = videoFile
-            ext = "ts"
+            ext = containerOf(videoFile)
         }
         if (transfer.cancelled) throw IOException("cancelled")
         if (ready === joined) {
@@ -158,6 +163,17 @@ object MediaDownload {
         Transfers.progress(transfer, -1f, "Saving", 0, 0)
         val name = MediaName.of(title, pageUrl, ext)
         Downloads.write(browser, app, name, mimeOf(ext), ready.inputStream(), site, transfer)
+    }
+
+    /** What a file that could not be rewrapped really is, going by its first bytes. */
+    private fun containerOf(f: File): String {
+        val head = ByteArray(8)
+        val n = f.inputStream().use { it.read(head) }
+        return when {
+            n == 8 && String(head, 4, 4) == "ftyp" -> "mp4"
+            n >= 4 && head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() && head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte() -> "webm"
+            else -> "ts"
+        }
     }
 
     /** Counts what has been fetched and tells the Downloads tab a few times a second. Only the thread that writes calls [tick]. */

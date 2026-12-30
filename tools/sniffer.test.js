@@ -30,6 +30,27 @@ assert.deepStrictEqual([sent[1].tab, sent[1].page], [7, 'https://site.test/watch
 ask('https://cdn.test/own.m3u8', { tabId: -1, originUrl: undefined, documentUrl: undefined });
 assert.strictEqual(sent.length, 2, "the app's own requests are not listed");
 
+const seen = (url, type, size, tab, extra) => {
+  const before = sent.length;
+  const h = [{ name: 'Content-Type', value: type }, { name: 'Content-Length', value: String(size) }].concat(extra || []);
+  ask(url, { statusCode: 200, tabId: tab, responseHeaders: h });
+  return sent.length > before;
+};
+assert(seen('https://a.test/s.aac', 'audio/aac', 4000000, 20), 'an aac file');
+assert(seen('https://a.test/live', 'audio/aacp', -1, 20), 'an aac radio stream');
+assert(seen('https://a.test/c.mp3', 'audio/mpeg', 100000, 20), 'a short clip');
+assert(!seen('https://a.test/blip.mp3', 'audio/mpeg', 5000, 20), 'not a click sound');
+assert(seen('https://a.test/get?id=1', 'application/ogg', 4000000, 20), 'application/ogg');
+assert(seen('https://a.test/get?id=2', 'application/octet-stream', 4000000, 20, [{ name: 'Content-Disposition', value: 'attachment; filename="Song.MP3"' }]), 'named by the header');
+assert.strictEqual(sent[sent.length - 1].mime, 'audio/mp3');
+assert(seen('https://a.test/t?range=0-999&k=1', 'audio/mp4', 1000, 20), 'a slice by range');
+assert.strictEqual(sent[sent.length - 1].url, 'https://a.test/t?k=1');
+assert(seen('https://a.test/x.mpd', 'application/dash+xml', 900, 21), 'a manifest');
+assert.strictEqual(sent[sent.length - 1].kind, 'dash');
+assert(!seen('https://a.test/seg1.aac', 'audio/aac', 4000000, 21), 'aac pieces stay out once there is a playlist');
+assert(!seen('https://a.test/seg1.ts', 'video/mp2t', 4000000, 21), 'and ts pieces');
+assert(!seen('https://a.test/seg1.m4s', 'audio/mp4', 4000000, 20), 'm4s never');
+
 on.port({ id: 5, url: 'https://site.test/f' });
 setTimeout(() => {
   assert.strictEqual(JSON.stringify(port.posted), JSON.stringify([{ id: 5, cookie: 'a=1; b=2' }]));

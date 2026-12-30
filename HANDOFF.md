@@ -426,3 +426,13 @@ The crash popup: `MainActivity.onCreate` no longer shows "Sheer stopped last tim
 **Not done.** ffmpeg (no speed gain; FFmpegKit is retired, a fork would be a third-party native binary). DASH still cannot be saved. Images saved from the long-press menu and the playlist read when media is found still use the normal cookies, also from private tabs (older behaviour).
 
 **Unverified on the phone:** all of it, including the cookie port and any speed number.
+
+## 43. DASH and wider media detection (owner: "all streams that 1DM+ does")
+
+**DASH.** `Dash.kt` reads an .mpd into the HLS shapes (`Hls.Master` / `Hls.Media`, a quality is `manifest#dash=period-set-rep`), so the panel, the 32 workers and the joining are shared. SegmentTemplate (number, time, timeline), SegmentList, single file. One entry per height, WebM only when there is no MP4, longest period only. DRM and live are reported and never opened; DTDs are refused. 1DM+ does download DASH (section 42's earlier reading was wrong).
+
+**Detector** (`background.js`): the extension lists 1DM+ goes by; AAC and TS are listed unless the tab has loaded a playlist; audio from 20 KB (video still 150 KB); application/ogg; generic types named by Content-Disposition; `range=a-b` stripped; files opened by their own address (main_frame). Tests: `dashTests()`, `tools/sniffer.test.js`.
+
+**Still different from 1DM+:** no ffmpeg (a stream MediaMuxer cannot join fails or stays .ts/.webm), YouTube skipped by both.
+
+**Unverified on the phone:** all of it.

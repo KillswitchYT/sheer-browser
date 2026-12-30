@@ -56,7 +56,7 @@ private fun MediaEntry(browser: Browser, tab: BTab, item: MediaItem, close: (() 
                 ext.uppercase() + if (audio) " audio" else " video",
                 listOfNotNull(if (item.size > 0) sizeLabel(item.size) else null, name.takeIf { it.isNotEmpty() }).joinToString("  \u2022  "),
                 "Download",
-            ) { close { MediaDownload.file(browser, app, tab.title, tab.url, item) } }
+            ) { close { MediaDownload.file(browser, app, tab.title, tab.url, item, tab.incognito) } }
         }
         Media.HLS -> {
             val problem = item.problem
@@ -70,10 +70,10 @@ private fun MediaEntry(browser: Browser, tab: BTab, item: MediaItem, close: (() 
                             if (v.width > 0 && v.height > 0) "${v.width}\u00d7${v.height}" else null,
                             if (v.bandwidth > 0) "${(v.bandwidth / 100_000L) / 10.0} Mbps" else null,
                         ).joinToString("  \u2022  ")
-                        MediaRow(Hls.label(v), detail, "Download") { close { MediaDownload.stream(browser, app, tab.title, tab.url, item, v) } }
+                        MediaRow(Hls.label(v), detail, "Download") { close { MediaDownload.stream(browser, app, tab.title, tab.url, item, v, tab.incognito) } }
                     }
                 }
-                item.single -> MediaRow("Stream", length(item.seconds), "Download") { close { MediaDownload.stream(browser, app, tab.title, tab.url, item, null) } }
+                item.single -> MediaRow("Stream", length(item.seconds), "Download") { close { MediaDownload.stream(browser, app, tab.title, tab.url, item, null, tab.incognito) } }
                 else -> {
                     MediaRow("Stream", "Reading it", null) {}
                     Box(Modifier.padding(top = 4.dp)) { ProgressLine(-1f) }

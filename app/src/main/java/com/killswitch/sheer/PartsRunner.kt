@@ -159,11 +159,6 @@ object PartsRunner {
         }
     }
 
-    private fun ranged(app: Context, job: PartsJob, from: Long, to: Long): RangeAnswer {
-        val r = Net.fetch(app, job.url, job.referer, "bytes=$from-$to")
-        return RangeAnswer(r.statusCode, Downloads.header(r.headers, "content-range"), r.body)
-    }
-
     private fun download(app: Context, p: PartRun) {
         val job = p.job
         val res = app.contentResolver
@@ -171,11 +166,19 @@ object PartsRunner {
         val fd: ParcelFileDescriptor = existing ?: fresh(app, p)
         p.bytes = Chunked.bytesDone(p.chunks, p.length)
         val rate = Rate(p, p.bytes)
-        val connections = if (Settings.fastDownloads(app)) Downloads.CONNECTIONS else 1
+        val connections = if (Settings.fastDownloads(app)) Downloads.connections(app) else 1
+        val direct = Net.direct(app, job.referer, false, job.incognito)
         ParcelFileDescriptor.AutoCloseOutputStream(fd).use { os ->
             Chunked(
                 p.length, os.channel, connections, p.chunks,
-                { from, to -> ranged(app, job, from, to) }, { rate.add(it) }, { saveSoon(app, job) }, { p.stop }, { p.open.add(it) },
+                { from, to ->
+                    if (connections > 1) Net.ranged(app, direct, job.url, job.referer, from, to, job.total, job.incognito)
+                    else {
+                        // "Fast downloads" off: one stream through the engine, as before.
+                        val r = Net.fetch(app, job.url, job.referer, "bytes=$from-$to", incognito = job.incognito)
+                        RangeAnswer(r.statusCode, Downloads.header(r.headers, "content-range"), r.body)
+                    }
+                }, { rate.add(it) }, { saveSoon(app, job) }, { p.stop }, { p.open.add(it) },
                 p.index * job.partSize,
             ).run()
         }

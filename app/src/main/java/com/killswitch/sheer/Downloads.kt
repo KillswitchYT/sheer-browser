@@ -24,12 +24,18 @@ import java.net.URLDecoder
 /** Saves what a page hands over as a file in the phone's Downloads folder. No download service and no notification; running downloads are listed in [Transfers]. */
 object Downloads {
     /** Where extra connections can ask for pieces of a file, and how big the whole file is. */
-    class Fast(val url: String, val referer: String?, val total: Long)
+    class Fast(val url: String, val referer: String?, val total: Long, val incognito: Boolean)
 
+    /** Through the engine's network stack, which shares connections anyway. */
     internal const val CONNECTIONS = 8
 
+    /** Through [Direct], where each one is a connection of its own. */
+    private const val DIRECT_CONNECTIONS = 32
+
+    internal fun connections(app: Context): Int = if (Net.directAllowed(app)) DIRECT_CONNECTIONS else CONNECTIONS
+
     /** A link or button on a page that sends a file. Asks first (unless switched off), because the site already started sending. */
-    fun save(browser: Browser, app: Context, response: WebResponse, referer: String? = null) {
+    fun save(browser: Browser, app: Context, response: WebResponse, referer: String? = null, incognito: Boolean = false) {
         val body = response.body
         if (body == null) {
             browser.toast("Nothing to download")
@@ -39,7 +45,7 @@ object Downloads {
         val source = hostOf(response.uri)
         val size = length(response.headers)
         val mime = mimeType(response.headers, name)
-        val fast = fastFor(app, response.headers, response.uri, referer, size)
+        val fast = fastFor(app, response.headers, response.uri, referer, size, incognito)
         // A size, a site that takes ranges and Android 10+ (the folder it saves into): the file can be fetched in chunks that survive a
         // pause, a failure, a killed app or an expired link. With "Fast downloads" off it stays one plain stream, which is also the way
         // around a site whose link works only once.
@@ -52,7 +58,7 @@ object Downloads {
             if (resumable) {
                 // Chunks are fetched with new Range requests, so the stream the page opened is not needed.
                 close()
-                startWhole(browser, app, response.uri, referer, name, mime, size, source)
+                startWhole(browser, app, response.uri, referer, name, mime, size, source, incognito)
             } else {
                 browser.toast("Downloading $name")
                 val transfer = Transfers.start(name, source, size)
@@ -85,7 +91,7 @@ object Downloads {
                     // The parts are fetched with new Range requests, so the stream the page opened is not needed.
                     "parts" -> {
                         close()
-                        askPartSize(browser, app, response.uri, referer, name, mime, size, source)
+                        askPartSize(browser, app, response.uri, referer, name, mime, size, source, incognito)
                     }
                     "resume" -> {
                         close()
@@ -93,6 +99,7 @@ object Downloads {
                         if (earlier != null) {
                             earlier.url = response.uri
                             earlier.referer = referer
+                            earlier.incognito = incognito
                             PartsJobs.save(app, earlier)
                             browser.toast("Continuing $name")
                             PartsRunner.resumeAll(browser, app, earlier)
@@ -110,14 +117,14 @@ object Downloads {
         return "Refresh download link (${have * 100 / job.total}% already saved)"
     }
 
-    private fun startWhole(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String) {
-        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, size, source, whole = true)
+    private fun startWhole(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, incognito: Boolean) {
+        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, size, source, whole = true, incognito = incognito)
         PartsJobs.add(app, job)
         browser.toast("Downloading $name")
         PartsRunner.resumeAll(browser, app, job)
     }
 
-    private fun askPartSize(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String) {
+    private fun askPartSize(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, incognito: Boolean) {
         val rows = ArrayList<Choice>()
         for (gb in listOf(1L, 2L, 4L)) {
             val bytes = gb * PartPlan.GB
@@ -130,8 +137,8 @@ object Downloads {
                 val pick = if (yes) picked.firstOrNull() else null
                 when {
                     pick == null -> {}
-                    pick == "custom" -> askCustom(browser, app, url, referer, name, mime, size, source, "", "GB")
-                    else -> startParts(browser, app, url, referer, name, mime, size, source, (pick.toLongOrNull() ?: 2L) * PartPlan.GB)
+                    pick == "custom" -> askCustom(browser, app, url, referer, name, mime, size, source, "", "GB", incognito)
+                    else -> startParts(browser, app, url, referer, name, mime, size, source, (pick.toLongOrNull() ?: 2L) * PartPlan.GB, incognito)
                 }
             },
         )
@@ -139,14 +146,13 @@ object Downloads {
 
     private fun askCustom(
         browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String,
-        typed: String, unit: String,
-    ) {
+        typed: String, unit: String, incognito: Boolean) {
         PageAsks.show(
             Ask("Custom part size", "Type a number and pick a unit.", "Split", "Cancel", input = typed, units = listOf("MB", "GB"), unit = unit) { ok, text, picked ->
                 if (ok) {
                     val u = picked.firstOrNull() ?: "GB"
                     val bytes = PartPlan.bytes(text, u)
-                    val again = { askCustom(browser, app, url, referer, name, mime, size, source, text, u) }
+                    val again = { askCustom(browser, app, url, referer, name, mime, size, source, text, u, incognito) }
                     when {
                         bytes == null -> {
                             browser.toast("Type a number first")
@@ -160,15 +166,15 @@ object Downloads {
                             browser.toast("That is as big as the whole file. Pick something smaller")
                             again()
                         }
-                        else -> startParts(browser, app, url, referer, name, mime, size, source, bytes)
+                        else -> startParts(browser, app, url, referer, name, mime, size, source, bytes, incognito)
                     }
                 }
             },
         )
     }
 
-    private fun startParts(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, bytes: Long) {
-        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source)
+    private fun startParts(browser: Browser, app: Context, url: String, referer: String?, name: String, mime: String, size: Long, source: String, bytes: Long, incognito: Boolean) {
+        val job = PartsJob(System.currentTimeMillis().toString(36), url, referer, name, mime, size, maxOf(bytes, PartPlan.smallest(size)), source, incognito = incognito)
         Keep.askOnce(browser, app)
         PartsJobs.add(app, job)
         browser.toast("Downloading ${job.count} parts")
@@ -179,20 +185,18 @@ object Downloads {
         (url.startsWith("http://") || url.startsWith("https://")) && header(h, "accept-ranges")?.contains("bytes", ignoreCase = true) == true
 
     /** Many connections only when the site announced the size, says it takes ranges, and the file is big enough to win from it. */
-    internal fun fastFor(app: Context, h: Map<String, String>?, url: String, referer: String?, total: Long): Fast? {
+    internal fun fastFor(app: Context, h: Map<String, String>?, url: String, referer: String?, total: Long, incognito: Boolean): Fast? {
         if (!Settings.fastDownloads(app) || total < Segmented.MIN_FILE) return null
         if (!canRange(h, url)) return null
-        return Fast(url, referer, total)
+        return Fast(url, referer, total, incognito)
     }
 
     private fun fastCopy(app: Context, first: InputStream, ch: FileChannel, t: Transfer, f: Fast): Long {
         t.open.add(first)
         val meter = Meter(t, f.total)
-        val open = { from: Long, to: Long ->
-            val r = Net.fetch(app, f.url, f.referer, "bytes=$from-$to")
-            RangeAnswer(r.statusCode, header(r.headers, "content-range"), r.body)
-        }
-        Segmented(f.total, ch, CONNECTIONS, open, { meter.add(it) }, { t.cancelled }, { t.open.add(it) }).run(first)
+        val direct = Net.direct(app, f.referer, false, f.incognito)
+        val open = { from: Long, to: Long -> Net.ranged(app, direct, f.url, f.referer, from, to, f.total, f.incognito) }
+        Segmented(f.total, ch, connections(app), open, { meter.add(it) }, { t.cancelled }, { t.open.add(it) }).run(first)
         return f.total
     }
 

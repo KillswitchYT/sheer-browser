@@ -6,6 +6,8 @@ import android.app.Application
 class SheerApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Android keeps 5 idle connections by default, so a download with 32 would reconnect all the time. Read once, on first use.
+        System.setProperty("http.maxConnections", "32")
         CrashLog.install(this)
         Keep.app = this
         PageMedia.app = this

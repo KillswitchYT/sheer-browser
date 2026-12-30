@@ -81,6 +81,15 @@ object Media {
             },
             APP,
         )
+        // The downloader asks for cookies over this port (see EngineCookies).
+        ext.setMessageDelegate(
+            object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    EngineCookies.connected(port)
+                }
+            },
+            "sheerCookies",
+        )
         Log.i("SheerMedia", "listening")
     }
 

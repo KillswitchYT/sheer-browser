@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
@@ -23,7 +24,7 @@ object Net {
     }
 
     /** Waits for the response head. Throws on a network error or when it takes longer than 45 seconds; the body is read by the caller. */
-    fun fetch(app: Context, url: String, referer: String?, range: String? = null, withOrigin: Boolean = false): WebResponse {
+    fun fetch(app: Context, url: String, referer: String?, range: String? = null, withOrigin: Boolean = false, incognito: Boolean = false): WebResponse {
         val latch = CountDownLatch(1)
         val box = arrayOfNulls<Any>(2)
         main.post {
@@ -35,7 +36,8 @@ object Net {
                     if (withOrigin) origin(referer)?.let { b.header("Origin", it) }
                 }
                 if (range != null) b.header("Range", range)
-                exec.fetch(b.build()).then(
+                val flags = if (incognito) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
+                exec.fetch(b.build(), flags).then(
                     object : GeckoResult.OnValueListener<WebResponse, Void> {
                         override fun onValue(value: WebResponse?): GeckoResult<Void>? { box[0] = value; latch.countDown(); return null }
                     },
@@ -53,6 +55,23 @@ object Net {
         return box[0] as? WebResponse ?: throw IOException("empty answer")
     }
 
+    /** A direct client for one download. Private tabs send no cookies through it. */
+    fun direct(app: Context, referer: String?, withOrigin: Boolean, incognito: Boolean): Direct =
+        Direct(GeckoSession.getDefaultUserAgent(), referer, withOrigin, { if (incognito) null else EngineCookies.get(it) }, { directAllowed(app) })
+
+    /** The direct client takes the phone's own route and DNS, so it stays off under Tor mode or secure DNS. */
+    fun directAllowed(app: Context): Boolean = !Tor.on(app) && Dns.of(Settings.dns(app)) == null
+
+    /** Bytes [from]..[to] of a file that is [total] long. */
+    fun ranged(app: Context, direct: Direct, url: String, referer: String?, from: Long, to: Long, total: Long, incognito: Boolean): RangeAnswer {
+        val range = "bytes=$from-$to"
+        val good = { a: RangeAnswer -> a.status == 206 && Segmented.startsAt(a.contentRange, from) && Direct.totalIn(a.contentRange) == total }
+        return direct.fetch(url, range, good) {
+            val r = fetch(app, url, referer, range, incognito = incognito)
+            RangeAnswer(r.statusCode, Downloads.header(r.headers, "content-range"), r.body)
+        }
+    }
+
     /** Reads at most [limit] bytes. (InputStream.readNBytes only exists on newer Android versions.) */
     private fun readLimited(input: java.io.InputStream, limit: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
@@ -66,15 +85,15 @@ object Net {
     }
 
     /** A small text file such as a playlist or a key. Capped so a wrong address cannot fill the memory. */
-    fun text(app: Context, url: String, referer: String?, withOrigin: Boolean): String {
-        val r = fetch(app, url, referer, null, withOrigin)
+    fun text(app: Context, url: String, referer: String?, withOrigin: Boolean, incognito: Boolean = false): String {
+        val r = fetch(app, url, referer, null, withOrigin, incognito)
         if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
         val body = r.body ?: throw IOException("empty answer")
         return body.use { readLimited(it, 4 * 1024 * 1024) }.toString(Charsets.UTF_8)
     }
 
-    fun bytes(app: Context, url: String, referer: String?, withOrigin: Boolean, limit: Int): ByteArray {
-        val r = fetch(app, url, referer, null, withOrigin)
+    fun bytes(app: Context, url: String, referer: String?, withOrigin: Boolean, limit: Int, incognito: Boolean = false): ByteArray {
+        val r = fetch(app, url, referer, null, withOrigin, incognito)
         if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
         val body = r.body ?: throw IOException("empty answer")
         return body.use { readLimited(it, limit) }

@@ -22,8 +22,31 @@ function sizeOf(h) {
   return len ? Number(len) : -1;
 }
 
+// Facebook and Instagram hand a video out in slices (bytestart and byteend in the address). Without them it is the whole track.
+const SLICE_HOST = /(^|\.)(fbcdn\.net|cdninstagram\.com)$/i;
+function wholeAddress(u) {
+  const q = u.indexOf('?');
+  if (q < 0) return u;
+  const keep = u.slice(q + 1).split('#')[0].split('&').filter(function (p) { return !/^(bytestart|byteend)=/.test(p); });
+  return u.slice(0, q) + (keep.length ? '?' + keep.join('&') : '');
+}
+
+// A site's service worker fetches with no tab of its own. Such a request goes to the tab that last loaded the same site.
+const pages = new Map();
+function workerPage(d) {
+  let origin;
+  try { origin = new URL(d.originUrl || d.documentUrl).origin; } catch (e) { return null; }
+  if (origin === 'null') return null;
+  let found = null;
+  for (const entry of pages) if (entry[1].origin === origin) found = { tab: entry[0], url: entry[1].url };
+  return found;
+}
+
 function onHeaders(d) {
-  if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 400 || d.statusCode === 304) return;
+  if (d.statusCode < 200 || d.statusCode >= 400 || d.statusCode === 304) return;
+  const worker = d.tabId < 0 ? workerPage(d) : null;
+  if (d.tabId < 0 && !worker) return;
+  const tab = worker ? worker.tab : d.tabId;
   let url;
   try { url = new URL(d.url); } catch (e) { return; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
@@ -40,18 +63,21 @@ function onHeaders(d) {
   else if (/^(video|audio)\//.test(type) || (FILE_PATH.test(path) && GENERIC_TYPE.test(type))) kind = 'file';
   if (!kind) return;
 
-  const size = sizeOf(h);
+  const sliced = SLICE_HOST.test(url.hostname) && /[?&]byte(start|end)=/.test(d.url);
+  const address = sliced ? wholeAddress(d.url) : d.url;
+  // The size a slice announces is the slice's own, so it says nothing about the whole.
+  const size = sliced ? -1 : sizeOf(h);
   if (kind === 'file' && ((size >= 0 && size < MIN_FILE) || url.searchParams.has('range'))) return;
 
-  const key = d.tabId + '|' + d.url;
+  const key = tab + '|' + address;
   const now = Date.now();
   if (recent.has(key) && now - recent.get(key) < 60000) return;
   recent.set(key, now);
   if (recent.size > 3000) recent.clear();
 
   const anc = d.frameAncestors;
-  const page = anc && anc.length ? anc[anc.length - 1].url : (d.documentUrl || d.originUrl || '');
-  browser.runtime.sendNativeMessage(APP, { kind: kind, url: d.url, mime: type, size: size, tab: d.tabId, page: page }).catch(function () {});
+  const page = worker ? worker.url : anc && anc.length ? anc[anc.length - 1].url : (d.documentUrl || d.originUrl || '');
+  browser.runtime.sendNativeMessage(APP, { kind: kind, url: address, mime: type, size: size, tab: tab, page: page }).catch(function () {});
 }
 
 browser.webRequest.onHeadersReceived.addListener(
@@ -68,6 +94,29 @@ if (browser.webNavigation && browser.webNavigation.onBeforeNavigate) {
     for (const k of Array.from(recent.keys())) if (k.startsWith(prefix)) recent.delete(k);
   });
 }
+
+if (browser.webNavigation && browser.webNavigation.onCommitted) {
+  browser.webNavigation.onCommitted.addListener(function (d) {
+    if (d.frameId !== 0 || !/^https?:/.test(d.url)) return;
+    pages.delete(d.tabId); // so the newest is last
+    pages.set(d.tabId, { url: d.url, origin: new URL(d.url).origin });
+    if (pages.size > 200) pages.delete(pages.keys().next().value);
+  });
+}
+
+// The app fetches big files with its own client, so it asks for the cookies the browser would send there. Only the app
+// can ask (a web page has no way to this port), and it never asks for a private tab.
+function cookiePort() {
+  let port;
+  try { port = browser.runtime.connectNative('sheerCookies'); } catch (e) { return; }
+  port.onMessage.addListener(function (m) {
+    browser.cookies.getAll({ url: m.url }).then(function (list) {
+      return list.map(function (c) { return (c.name ? c.name + '=' : '') + c.value; }).join('; ');
+    }).catch(function () { return ''; }).then(function (s) { port.postMessage({ id: m.id, cookie: s }); });
+  });
+  port.onDisconnect.addListener(function () { setTimeout(cookiePort, 5000); });
+}
+if (browser.cookies && browser.runtime.connectNative) cookiePort();
 
 // The user name typed next to a password field, from forms.js. The page's address is checked against the sender so a page cannot speak for another site.
 browser.runtime.onMessage.addListener(function (m, sender) {

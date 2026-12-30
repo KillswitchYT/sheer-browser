@@ -29,8 +29,8 @@ import javax.crypto.spec.SecretKeySpec
  */
 object MediaDownload {
     /** How many pieces may be fetched ahead of the one being written, so the cache folder stays small. */
-    private const val WINDOW = 12
-    private const val WORKERS = 6
+    private const val WINDOW = 48
+    private const val WORKERS = 32
 
     private val videoTypes = mapOf(
         "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska",
@@ -63,7 +63,7 @@ object MediaDownload {
     fun mimeOf(ext: String): String = videoTypes[ext] ?: audioTypes[ext] ?: "application/octet-stream"
 
     /** A plain video or audio file. */
-    fun file(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem) {
+    fun file(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, incognito: Boolean) {
         val site = MediaName.site(pageUrl)
         val name = MediaName.of(title, pageUrl, extensionOf(item.url, item.mime))
         Keep.askOnce(browser, app)
@@ -72,11 +72,11 @@ object MediaDownload {
         browser.toast("Downloading $name")
         Thread {
             try {
-                val r = Net.fetch(app, item.url, item.page.ifEmpty { pageUrl })
+                val r = Net.fetch(app, item.url, item.page.ifEmpty { pageUrl }, incognito = incognito)
                 if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
                 val body = r.body ?: throw IOException("the site sent nothing")
                 Transfers.progress(transfer, -1f, "", 0, 0)
-                val fast = Downloads.fastFor(app, r.headers, item.url, item.page.ifEmpty { pageUrl }, Downloads.length(r.headers))
+                val fast = Downloads.fastFor(app, r.headers, item.url, item.page.ifEmpty { pageUrl }, Downloads.length(r.headers), incognito)
                 Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer, fast)
             } catch (e: Exception) {
                 Log.w("SheerMedia", "file failed: ${e.message}")
@@ -86,7 +86,7 @@ object MediaDownload {
     }
 
     /** A stream, in the quality of [variant] (null when the stream has only one). */
-    fun stream(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, variant: Hls.Variant?) {
+    fun stream(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, variant: Hls.Variant?, incognito: Boolean) {
         val site = MediaName.site(pageUrl)
         val planned = MediaName.of(title, pageUrl, "mp4")
         Keep.askOnce(browser, app)
@@ -97,7 +97,7 @@ object MediaDownload {
             val work = File(app.cacheDir, "media-" + System.nanoTime())
             try {
                 work.mkdirs()
-                runStream(browser, app, title, pageUrl, site, item, variant, transfer, work)
+                runStream(browser, app, title, pageUrl, site, item, variant, transfer, work, incognito)
             } catch (e: Exception) {
                 Log.w("SheerMedia", "stream failed: ${e.message}")
                 Transfers.fail(transfer, if (transfer.cancelled) "" else e.message.orEmpty())
@@ -108,8 +108,8 @@ object MediaDownload {
         }.start()
     }
 
-    private fun playlist(app: Context, url: String, referer: String): Hls.Media {
-        val m = Hls.media(Net.text(app, url, referer, true), url)
+    private fun playlist(app: Context, url: String, referer: String, incognito: Boolean): Hls.Media {
+        val m = Hls.media(Net.text(app, url, referer, true, incognito), url)
         if (m.protected) throw IOException("Protected stream (DRM)")
         if (!m.finished) throw IOException("A live stream")
         if (m.segments.isEmpty()) throw IOException("Nothing to save in this stream")
@@ -118,21 +118,20 @@ object MediaDownload {
 
     private fun runStream(
         browser: Browser, app: Context, title: String, pageUrl: String, site: String,
-        item: MediaItem, variant: Hls.Variant?, transfer: Transfer, work: File,
-    ) {
+        item: MediaItem, variant: Hls.Variant?, transfer: Transfer, work: File, incognito: Boolean) {
         val referer = item.page.ifEmpty { pageUrl }
-        val videoList = playlist(app, variant?.url ?: item.url, referer)
+        val videoList = playlist(app, variant?.url ?: item.url, referer, incognito)
         val audioUrl = variant?.audioGroup?.let { item.audio[it] }
-        val audioList = audioUrl?.let { playlist(app, it, referer) }
+        val audioList = audioUrl?.let { playlist(app, it, referer, incognito) }
 
         val parts = videoList.segments.size + (audioList?.segments?.size ?: 0) + (if (videoList.init != null) 1 else 0) + (if (audioList?.init != null) 1 else 0)
         val progress = Progress(transfer, parts)
         val videoFile = File(work, "video")
-        gather(app, videoList, referer, videoFile, progress, transfer, work)
+        gather(app, videoList, referer, videoFile, progress, transfer, work, incognito)
         var audioFile: File? = null
         if (audioList != null) {
             audioFile = File(work, "audio")
-            gather(app, audioList, referer, audioFile, progress, transfer, work)
+            gather(app, audioList, referer, audioFile, progress, transfer, work, incognito)
         }
 
         Transfers.progress(transfer, -1f, "Putting it together", progress.bytes.get(), 0)
@@ -183,7 +182,8 @@ object MediaDownload {
     }
 
     /** Fetches every piece of [list] with a few workers at once and writes them to [out] in order. */
-    private fun gather(app: Context, list: Hls.Media, referer: String, out: File, p: Progress, t: Transfer, work: File) {
+    private fun gather(app: Context, list: Hls.Media, referer: String, out: File, p: Progress, t: Transfer, work: File, incognito: Boolean) {
+        val direct = Net.direct(app, referer, true, incognito)
         val pieces = ArrayList<Hls.Segment>()
         list.init?.let { pieces.add(it) }
         pieces.addAll(list.segments)
@@ -203,7 +203,7 @@ object MediaDownload {
                     while (i - written.get() >= WINDOW && !t.cancelled && failure.get() == null) Thread.sleep(40)
                     try {
                         val f = File(folder, "p$i")
-                        piece(app, pieces[i], referer, f, keys, t, p)
+                        piece(app, direct, pieces[i], referer, f, keys, t, p, incognito)
                         files.set(i, f)
                         p.done.incrementAndGet()
                         finished.add(i)
@@ -240,20 +240,34 @@ object MediaDownload {
     }
 
     /** One piece, tried three times, decrypted when the playlist says it is encrypted. */
-    private fun piece(app: Context, seg: Hls.Segment, referer: String, dest: File, keys: ConcurrentHashMap<String, ByteArray>, t: Transfer, p: Progress) {
+    private fun piece(app: Context, direct: Direct, seg: Hls.Segment, referer: String, dest: File, keys: ConcurrentHashMap<String, ByteArray>, t: Transfer, p: Progress, incognito: Boolean) {
         var last: Exception? = null
-        for (attempt in 1..3) {
+        var attempt = 0
+        var busy = 0
+        while (attempt < 3) {
+            attempt++
             if (t.cancelled) throw IOException("cancelled")
             try {
                 val range = if (seg.rangeLength > 0 && seg.rangeStart >= 0) "bytes=${seg.rangeStart}-${seg.rangeStart + seg.rangeLength - 1}" else null
-                val r = Net.fetch(app, seg.url, referer, range, true)
-                if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
+                val want = if (range != null) 206 else 200
+                val r = direct.fetch(seg.url, range, { it.status == want && it.body != null }) {
+                    val e = Net.fetch(app, seg.url, referer, range, true, incognito)
+                    RangeAnswer(e.statusCode, null, e.body)
+                }
+                // Too many requests at once is not a broken piece: wait a little and ask again.
+                if ((r.status == 429 || r.status == 503) && busy < 20) {
+                    r.body?.close()
+                    attempt--
+                    Thread.sleep(250L * minOf(++busy, 8))
+                    continue
+                }
+                if (r.status !in 200..299) throw IOException("HTTP ${r.status}")
                 val raw = r.body ?: throw IOException("the site sent nothing")
                 t.open.add(raw)
                 try {
                     var input: InputStream = raw
                     val key = seg.key
-                    if (key != null && key.method == "AES-128") input = decrypting(app, key, seg, referer, keys, raw)
+                    if (key != null && key.method == "AES-128") input = decrypting(app, key, seg, referer, keys, raw, incognito)
                     dest.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
@@ -279,9 +293,9 @@ object MediaDownload {
         throw last ?: IOException("a piece failed")
     }
 
-    private fun decrypting(app: Context, key: Hls.Key, seg: Hls.Segment, referer: String, keys: ConcurrentHashMap<String, ByteArray>, input: InputStream): InputStream {
+    private fun decrypting(app: Context, key: Hls.Key, seg: Hls.Segment, referer: String, keys: ConcurrentHashMap<String, ByteArray>, input: InputStream, incognito: Boolean): InputStream {
         val uri = key.uri ?: throw IOException("no key address")
-        val bytes = keys[uri] ?: Net.bytes(app, uri, referer, true, 64).also { keys[uri] = it }
+        val bytes = keys[uri] ?: Net.bytes(app, uri, referer, true, 64, incognito).also { keys[uri] = it }
         if (bytes.size != 16) throw IOException("the key is not 16 bytes")
         val iv = key.iv ?: Hls.ivFromSequence(maxOf(seg.sequence, 0L))
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")

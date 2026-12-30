@@ -4,6 +4,7 @@ import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.BitsHex
 import com.killswitch.sheer.Chunked
+import com.killswitch.sheer.Direct
 import com.killswitch.sheer.JoinProblem
 import com.killswitch.sheer.Merger
 import com.killswitch.sheer.PartFile
@@ -56,6 +57,8 @@ class RangeServer(val data: ByteArray, val mode: String) {
                     val m = Regex("bytes=(\\d+)-(\\d+)").find(range)!!
                     from = m.groupValues[1].toLong(); to = m.groupValues[2].toLong()
                     if (mode == "deny") { ex.sendResponseHeaders(403, -1); return@createContext }
+                    if (mode == "limit" && now > 4) { ex.sendResponseHeaders(429, -1); return@createContext }
+                    if (mode == "cookie" && ex.requestHeaders.getFirst("Cookie") != "s=1") { ex.sendResponseHeaders(403, -1); return@createContext }
                     if (mode == "flaky" && seen.merge(range, 1, Int::plus)!! <= 2) { ex.sendResponseHeaders(503, -1); return@createContext }
                     ex.responseHeaders.add("Content-Range", "bytes $from-$to/${data.size}")
                     ex.sendResponseHeaders(206, to - from + 1)
@@ -70,12 +73,13 @@ class RangeServer(val data: ByteArray, val mode: String) {
                     while (at <= to && at - from < cut) {
                         val n = minOf(65536L, to - at + 1, cut - (at - from)).toInt()
                         o.write(data, at.toInt(), n); at += n
-                        Thread.sleep(4)   // about 16 MB/s per connection, so splitting has something to win
+                        Thread.sleep(if (mode == "slowone" && from == 0L) 150 else 4)   // about 16 MB/s per connection, so splitting has something to win
                     }
                 }
             } catch (e: Exception) {
             } finally { active.decrementAndGet(); ex.close() }
         }
+        server.createContext("/go") { ex -> ex.responseHeaders.add("Location", "/f.bin"); ex.sendResponseHeaders(302, -1); ex.close() }
         server.start()
     }
     fun stop() = server.stop(0)
@@ -572,7 +576,58 @@ fun main() {
     autofillTests()
     exportTests()
     dataImportTests()
+    fastTests()
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)
+}
+
+/** The direct client, and Chunked with many connections. */
+fun fastTests() {
+    val data = ByteArray(20_000_000) { (it * 31 % 251).toByte() }
+    check("the total is read from Content-Range", Direct.totalIn("bytes 0-9/1234") == 1234L && Direct.totalIn("bytes 0-9/*") == -1L && Direct.totalIn(null) == -1L)
+    val to = java.net.URL("https://a.test/x/y")
+    check("referer: whole to the same site, origin to another, nothing down to http",
+        Direct.refererFor("https://a.test/p?q=1#f", to) == "https://a.test/p?q=1" &&
+            Direct.refererFor("https://u:pw@b.test:8443/p?secret=1", to) == "https://b.test:8443/" &&
+            Direct.refererFor("https://a.test/p", java.net.URL("http://a.test/x")) == null)
+
+    val good = { a: RangeAnswer -> a.status == 206 && Direct.totalIn(a.contentRange) == data.size.toLong() }
+    var engine = 0
+    val fallback = { engine++; RangeAnswer(599, null, null) }
+    var srv = RangeServer(data, "cookie")
+    try {
+        val asked = ArrayList<String>()
+        val signed = Direct("ua", null, false, { asked.add(it); "s=1" }, { true })
+        val a = signed.fetch(srv.url.replace("/f.bin", "/go"), "bytes=10-19", good, fallback)
+        check("a redirect is followed and each hop asks for its own cookies",
+            a.body?.use { it.readBytes() }?.contentEquals(data.copyOfRange(10, 20)) == true && asked.size == 2 && engine == 0)
+        val anon = Direct("ua", null, false, { null }, { true })
+        val first = anon.fetch(srv.url, "bytes=0-9", good, fallback)
+        val seen = srv.ranged.get()
+        anon.fetch(srv.url, "bytes=0-9", good, fallback)
+        check("a site that refuses the direct client is left to the engine", first.status == 599 && engine == 2 && srv.ranged.get() == seen)
+        Direct("ua", null, false, { "s=1" }, { false }).fetch(srv.url, "bytes=0-9", good, fallback)
+        check("with Tor or secure DNS on nothing goes out directly", engine == 3 && srv.ranged.get() == seen)
+        var on = true
+        val b = Direct("ua", null, false, { "s=1" }, { on }).fetch(srv.url, "bytes=0-999999", good, fallback).body!!
+        b.read(ByteArray(10))
+        on = false
+        check("switching Tor on stops a read that is running", runCatching { b.read(ByteArray(10)) }.isFailure)
+        b.close()
+    } finally { srv.stop() }
+
+    for ((mode, connections) in listOf("limit" to 32, "slowone" to 8)) {
+        srv = RangeServer(data, mode)
+        val f = java.io.File.createTempFile("fast", ".bin")
+        try {
+            val t = System.currentTimeMillis()
+            val r = chunkedRun(srv, f, java.util.BitSet(), 0L, data.size.toLong(), connections)
+            val ms = System.currentTimeMillis() - t
+            val same = r == null && f.readBytes().contentEquals(data)
+            if (mode == "limit") check("a site that allows 4 connections still gets the whole file with 32 asking ($r)", same)
+            else check("a slow first chunk is split and taken over ($ms ms, ${srv.ranged.get()} requests)",
+                same && ms < 3500 && srv.ranged.get() > Chunked.count(data.size.toLong()))
+        } finally { f.delete(); srv.stop() }
+    }
 }

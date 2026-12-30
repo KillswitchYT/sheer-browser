@@ -67,6 +67,8 @@ class PartsJob(
     val source: String,
     /** One file saved straight into Downloads under its own name, in chunks that survive a pause, a kill or an expired link. Not cut into parts. */
     val whole: Boolean = false,
+    /** Started from a private tab: asked for without the normal cookies. */
+    var incognito: Boolean = false,
 ) {
     val count: Int = PartPlan.count(total, partSize)
     val parts: List<PartRun> = List(count) { PartRun(this, it) }
@@ -132,6 +134,7 @@ object PartsJobs {
                 append("part=").append(j.partSize).append('\n')
                 append("source=").append(j.source).append('\n')
                 append("whole=").append(if (j.whole) 1 else 0).append('\n')
+                append("private=").append(if (j.incognito) 1 else 0).append('\n')
                 for (p in j.parts) {
                     append("p").append(p.index).append('=').append(if (p.paused) 1 else 0).append('|')
                     append(p.hash ?: "-").append('|').append(p.uri ?: "-").append('|')
@@ -154,6 +157,7 @@ object PartsJobs {
             m["id"] ?: return null, m["url"] ?: return null, m["referer"]?.ifEmpty { null }, m["name"] ?: return null,
             m["mime"] ?: "application/octet-stream", m["total"]?.toLong() ?: return null, m["part"]?.toLong() ?: return null, m["source"] ?: "",
             m["whole"] == "1",
+            m["private"] == "1",
         )
         // Jobs saved by 0.1.40 only listed the hashes of the finished parts.
         m["hashes"]?.split(',')?.filter { it.length == 64 }?.forEachIndexed { i, h -> j.parts.getOrNull(i)?.hash = h }

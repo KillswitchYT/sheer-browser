@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Sheer page tools",
-  "version": "1.3",
+  "version": "1.4",
   "description": "Tells Sheer which video, audio and stream files a page loads, which user name you typed next to a password field, and keeps a clean copy of article pages for Reader view. Also holds the reading list, the QR scanner and the cookie banner reducer. Nothing leaves the phone.",
   "browser_specific_settings": {
     "gecko": {
@@ -17,6 +17,7 @@
   "permissions": [
     "webRequest",
     "webNavigation",
+    "cookies",
     "nativeMessaging",
     "storage",
     "unlimitedStorage",

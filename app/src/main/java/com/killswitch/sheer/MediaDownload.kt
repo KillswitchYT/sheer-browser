@@ -5,12 +5,19 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.killswitch.sheer.ui.Ask
+import com.killswitch.sheer.ui.Choice
+import com.killswitch.sheer.ui.PageAsks
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -69,7 +76,9 @@ object MediaDownload {
     /** A plain video or audio file. */
     fun file(browser: Browser, app: Context, title: String, pageUrl: String, item: MediaItem, incognito: Boolean) {
         val site = MediaName.site(pageUrl)
-        val name = MediaName.of(title, pageUrl, extensionOf(item.url, item.mime))
+        val found = extensionOf(item.url, item.mime)
+        // An MP4 that holds only sound is an M4A.
+        val name = MediaName.of(title, pageUrl, if (found == "mp4" && item.mime.startsWith("audio/")) "m4a" else found)
         Keep.askOnce(browser, app)
         val transfer = Transfers.start(name, site, item.size)
         Transfers.progress(transfer, -1f, "Connecting", 0, 0)
@@ -80,6 +89,21 @@ object MediaDownload {
                 if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
                 val body = r.body ?: throw IOException("the site sent nothing")
                 Transfers.progress(transfer, -1f, "", 0, 0)
+                val ext = name.substringAfterLast('.')
+                if (mimeOf(ext).startsWith("audio/") && ext !in AudioFormats.COMMON) {
+                    // An unusual format: fetch it first, so it can be converted before it is saved.
+                    val work = File(app.cacheDir, "media-" + System.nanoTime())
+                    try {
+                        work.mkdirs()
+                        val raw = File(work, "in.$ext")
+                        val total = Downloads.length(r.headers)
+                        body.use { input -> raw.outputStream().use { copy(input, it, total, transfer) } }
+                        saveSound(browser, app, title, pageUrl, site, raw, ext, work, transfer)
+                    } finally {
+                        work.deleteRecursively()
+                    }
+                    return@Thread
+                }
                 val fast = Downloads.fastFor(app, r.headers, item.url, item.page.ifEmpty { pageUrl }, Downloads.length(r.headers), incognito)
                 Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer, fast)
             } catch (e: Exception) {
@@ -141,7 +165,7 @@ object MediaDownload {
 
         Transfers.progress(transfer, -1f, "Putting it together", progress.bytes.get(), 0)
         val joined = File(work, "joined.mp4")
-        val ready: File
+        var ready: File
         var ext = "mp4"
         if (audioFile != null) {
             if (!mux(listOf(videoFile, audioFile), joined, videoList.seconds, transfer)) throw IOException("Could not join the video and the sound")
@@ -156,13 +180,93 @@ object MediaDownload {
             ext = containerOf(videoFile)
         }
         if (transfer.cancelled) throw IOException("cancelled")
+        val inside = AudioConvert.probe(ready)
+        val sound = if (inside != null && !inside.video) inside.audio else null
+        // A fragmented MP4 of sound is rewrapped, so every player takes it.
+        if (sound != null && ready === videoFile && videoList.init != null && mux(listOf(videoFile), joined, videoList.seconds, transfer)) ready = joined
+        if (sound != null) ext = soundExtension(ready, sound)
         if (ready === joined) {
             videoFile.delete()
             audioFile?.delete()
         }
+        if (sound != null && ext !in AudioFormats.COMMON) {
+            saveSound(browser, app, title, pageUrl, site, ready, ext, work, transfer)
+            return
+        }
         Transfers.progress(transfer, -1f, "Saving", 0, 0)
         val name = MediaName.of(title, pageUrl, ext)
         Downloads.write(browser, app, name, mimeOf(ext), ready.inputStream(), site, transfer)
+    }
+
+    /** The name ending for a file that holds only sound, from what the file is and what is in it. */
+    private fun soundExtension(f: File, codec: String): String = when (containerOf(f)) {
+        "mp4" -> "m4a"
+        "webm" -> "weba"
+        else -> {
+            val first = f.inputStream().use { it.read() }
+            when {
+                first == 0x47 -> "ts" // still in a transport stream
+                codec == "audio/mpeg" -> "mp3"
+                codec == "audio/mp4a-latm" -> "aac"
+                else -> "ts"
+            }
+        }
+    }
+
+    /** Asks what to turn an unusual audio file into and waits, so never on the main thread. Null: keep it as it is. */
+    private fun askFormat(ext: String): String? {
+        val answer = ArrayBlockingQueue<String>(1)
+        Handler(Looper.getMainLooper()).post {
+            val formats = listOf(Choice("mp3", "MP3"), Choice("m4a", "M4A"), Choice("wav", "WAV"))
+            PageAsks.show(
+                Ask("Convert this audio?", "It is a .$ext file.", no = "Keep as it is", choices = formats) { yes, _, picked ->
+                    answer.offer(if (yes) picked.firstOrNull().orEmpty() else "")
+                },
+            )
+        }
+        return answer.poll(10, TimeUnit.MINUTES)?.ifEmpty { null }
+    }
+
+    /** Saves a sound file in an unusual format, converted first if the person wants that. */
+    private fun saveSound(browser: Browser, app: Context, title: String, pageUrl: String, site: String, raw: File, ext: String, work: File, transfer: Transfer) {
+        Transfers.progress(transfer, -1f, "Waiting for your answer", 0, 0)
+        var file = raw
+        var end = ext
+        val target = askFormat(ext)
+        if (transfer.cancelled) throw IOException("cancelled")
+        if (target != null) {
+            val out = File(work, "converted.$target")
+            try {
+                Transfers.progress(transfer, 0f, "Converting", 0, 0)
+                AudioConvert.convert(raw, target, out, { transfer.cancelled }) { Transfers.progress(transfer, it, "Converting", 0, 0) }
+                file = out
+                end = target
+            } catch (e: Exception) {
+                if (transfer.cancelled) throw IOException("cancelled")
+                Log.w("SheerMedia", "convert failed: ${e.message}")
+                browser.toast("Could not convert it, so it is saved as it was")
+            }
+        }
+        val name = MediaName.of(title, pageUrl, end)
+        Downloads.write(browser, app, name, mimeOf(end), file.inputStream(), site, transfer)
+    }
+
+    private fun copy(input: InputStream, out: OutputStream, total: Long, transfer: Transfer) {
+        val buf = ByteArray(64 * 1024)
+        var done = 0L
+        var shown = 0L
+        while (true) {
+            if (transfer.cancelled) throw IOException("cancelled")
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            done += n
+            if (done - shown >= 256 * 1024) {
+                shown = done
+                Transfers.progress(transfer, if (total > 0) done.toFloat() / total else -1f, "", done, 0)
+            }
+        }
+        if (total > 0 && done < total) throw IOException("the download ended early")
     }
 
     /** What a file that could not be rewrapped really is, going by its first bytes. */

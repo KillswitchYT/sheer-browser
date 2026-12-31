@@ -3,6 +3,7 @@ import com.killswitch.sheer.Hls
 import com.killswitch.sheer.MediaName
 import com.killswitch.sheer.Palettes
 import com.killswitch.sheer.BitsHex
+import com.killswitch.sheer.AudioFormats
 import com.killswitch.sheer.Chunked
 import com.killswitch.sheer.Dash
 import com.killswitch.sheer.Direct
@@ -579,6 +580,7 @@ fun main() {
     dataImportTests()
     fastTests()
     dashTests()
+    audioTests()
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)
@@ -683,4 +685,20 @@ fun dashTests() {
     check("a local file address is refused", runCatching {
         Dash.media(mpd("""<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1"><BaseURL>file:///data/x</BaseURL></Representation></AdaptationSet></Period>"""), "$url#dash=0-0-0")
     }.isFailure)
+}
+
+fun audioTests() {
+    val h = AudioFormats.wavHeader(44100, 2, 400)
+    fun le(at: Int) = java.nio.ByteBuffer.wrap(h, at, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+    check("a WAV header", h.size == 44 && String(h, 0, 4) == "RIFF" && le(4) == 436 && le(24) == 44100 && le(28) == 176400 && le(40) == 400)
+    for (channels in intArrayOf(1, 2, 6)) {
+        val out = java.io.ByteArrayOutputStream()
+        val mp3 = AudioFormats.Mp3(out, 44100, channels)
+        val pcm = ShortArray(44100 * channels) { (kotlin.math.sin(2 * Math.PI * 440 * (it / channels) / 44100) * 12000).toInt().toShort() }
+        mp3.write(pcm, pcm.size)
+        mp3.finish()
+        val b = out.toByteArray()
+        // One second at 192 kbps is 24 000 bytes, and every frame starts with eleven set bits.
+        check("$channels channel MP3 (${b.size} bytes)", b.size in 23_000..28_000 && b[0] == 0xFF.toByte() && (b[1].toInt() and 0xE0) == 0xE0)
+    }
 }

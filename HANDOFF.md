@@ -448,3 +448,9 @@ Owner: Download media listed nothing on any site. Cause: the manifest lacked `ge
 ## 46. Resource timing as a third ear (extension 1.8)
 
 cfinite.com still listed nothing after 0.1.95 while other sites worked. Its player could not be inspected (only page text is readable, code not public). In desktop Firefox 162 the one loading style still missed was audio served by the site's service worker from its cache and decoded with Web Audio: no request, no media element. `media.js` now also watches `performance` resource entries (buffered). UNVERIFIED that this is cfinite's case.
+
+## 47. Sound saved as sound, and a convert question (0.1.97)
+
+A stream with no picture is saved .m4a (AAC) or .mp3 instead of .mp4. An audio file in a format outside mp3, m4a, wav, ogg, flac (`AudioFormats.COMMON`) asks: MP3, M4A, WAV or keep (`MediaDownload.askFormat`, waits 10 min). `AudioConvert` decodes with MediaExtractor/MediaCodec, so formats Android cannot open (WMA and such) are saved as they are with a toast. **MP3 encoder:** `app/src/main/java/net/sourceforge/lame` is java-lame (LGPL 3.0, see LICENSE there), copied without the desktop-only files. No new dependency or permission. Tests: `audioTests()`. AudioConvert compiles against android-23 android.jar (apt android-sdk-platform-23) but has never run.
+
+**cfinite.com:** still lists nothing on the phone (0.1.96). Do not guess again: get a screenshot first.

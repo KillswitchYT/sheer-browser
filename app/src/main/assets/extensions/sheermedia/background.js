@@ -144,7 +144,11 @@ browser.runtime.onMessage.addListener(function (m, sender) {
     const mime = was ? was.mime : !m.audio ? 'video/mp4'
       : AUDIO_PATH.test(path) ? 'audio/' + path.slice(path.lastIndexOf('.') + 1) : 'audio/mpeg';
     if (kind !== 'file') streaming.add(tab);
-    send(tab, kind, address, mime, was ? was.size : -1, page);
+    // With a playlist on the page, the media files it fetches are most likely that playlist's pieces.
+    else if (m.fetched && streaming.has(tab)) return;
+    const size = was ? was.size : m.size > 0 ? m.size : -1;
+    if (kind === 'file' && size >= 0 && size < (m.audio ? MIN_AUDIO : MIN_FILE)) return;
+    send(tab, kind, address, mime, size, page);
   }, 1500);
   return undefined;
 });

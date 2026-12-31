@@ -61,10 +61,17 @@ on.before({ tabId: 30, frameId: 0 });
 player('https://a.test/held.mp3', 30);
 player('https://a.test/never-asked.mp3', 30);
 player('https://a.test/blip.mp3', 30);
-const before = sent.length;
+// Heard from resource timing: sized when the page fetched it whole, and left out on a page that has a playlist (its pieces).
+const timed = (url, tab, size) => on.message({ type: 'media', url: url, audio: true, fetched: true, size: size }, { tab: { id: tab, url: 'https://site.test/again' } });
+timed('https://a.test/stored.mp3', 30, 90000);
+timed('https://a.test/tiny.mp3', 30, 4000);
+assert(seen('https://a.test/list.m3u8', 'application/vnd.apple.mpegurl', 900, 31), 'a playlist');
+const atList = sent.length;
+timed('https://a.test/piece7.m4a', 31, -1);
+const before = atList;
 setTimeout(() => {
   const late = sent.slice(before).map((m) => [m.url.split('/').pop(), m.size, m.mime]);
-  assert.strictEqual(JSON.stringify(late), JSON.stringify([['held.mp3', 1400000, 'audio/mpeg'], ['never-asked.mp3', -1, 'audio/mp3']]));
+  assert.strictEqual(JSON.stringify(late), JSON.stringify([['held.mp3', 1400000, 'audio/mpeg'], ['never-asked.mp3', -1, 'audio/mp3'], ['stored.mp3', 90000, 'audio/mp3']]));
   console.log('sniffer: page players passed');
 }, 1700);
 

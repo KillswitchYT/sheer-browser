@@ -444,3 +444,7 @@ Reproduced in desktop Firefox 162 with the real extension: a first visit is list
 ## 45. Nothing from the extension ever reached the app
 
 Owner: Download media listed nothing on any site. Cause: the manifest lacked `geckoViewAddons`. Gecko's `ExtensionParent.openNative` routes a message to the app only with that permission; without it, it looks for a desktop native-messaging host, rejects, and `.catch()` swallowed it. So since 0.1.37 media detection never worked on a phone, nor the cookie banner switch (`sheerPrefs`), the typed user name capture (`sheerForms`) or `sheerCookies`. Fixed in extension 1.7; `tools/sniffer.test.js` checks the permission. Earlier detector work (42 to 44) could not have shown on device before this. The desktop Firefox test stubs native messaging, so it can NOT catch this kind of fault.
+
+## 46. Resource timing as a third ear (extension 1.8)
+
+cfinite.com still listed nothing after 0.1.95 while other sites worked. Its player could not be inspected (only page text is readable, code not public). In desktop Firefox 162 the one loading style still missed was audio served by the site's service worker from its cache and decoded with Web Audio: no request, no media element. `media.js` now also watches `performance` resource entries (buffered). UNVERIFIED that this is cfinite's case.

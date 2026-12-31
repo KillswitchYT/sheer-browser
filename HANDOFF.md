@@ -436,3 +436,7 @@ The crash popup: `MainActivity.onCreate` no longer shows "Sheer stopped last tim
 **Still different from 1DM+:** no ffmpeg (a stream MediaMuxer cannot join fails or stays .ts/.webm), YouTube skipped by both.
 
 **Unverified on the phone:** all of it.
+
+## 44. Audio or video "played but not listed" (cfinite.com mp3)
+
+Reproduced in desktop Firefox 162 with the real extension: a first visit is listed, but after a reload, or with a second player for the same address, Gecko serves the media from memory and makes **no request**, so webRequest sees nothing and the app has already cleared its list on page start. Fix: `media.js` (document_start, all frames) reports what the page's players hold, including `new Audio()` through a hook on play(); background.js merges it with what requests said. Extension 1.6. To test detector changes in a real engine: firefox + geckodriver from conda-forge, selenium, a local server, `sendNativeMessage` swapped for a POST. **Always bump the extension version**, or phones keep the old scripts.

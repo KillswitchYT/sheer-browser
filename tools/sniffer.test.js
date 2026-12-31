@@ -7,7 +7,7 @@ port.onMessage = listener('port'); port.onDisconnect = listener('gone');
 const browser = {
   webRequest: { onHeadersReceived: listener('headers') },
   webNavigation: { onBeforeNavigate: listener('before'), onCommitted: listener('committed') },
-  runtime: { sendNativeMessage: (app, m) => { sent.push(m); return Promise.resolve({}); }, connectNative: () => port, onMessage: { addListener() {} } },
+  runtime: { sendNativeMessage: (app, m) => { sent.push(m); return Promise.resolve({}); }, connectNative: () => port, onMessage: listener('message') },
   storage: { local: { get: () => Promise.resolve({}) }, onChanged: listener('stored') },
   tabs: { insertCSS: () => Promise.resolve(), removeCSS: () => Promise.resolve(), onRemoved: listener('closed'), onUpdated: listener('updated'), sendMessage: () => Promise.resolve(), query: () => Promise.resolve([]) },
   cookies: { getAll: () => Promise.resolve([{ name: 'a', value: '1' }, { name: 'b', value: '2' }]) },
@@ -50,6 +50,20 @@ assert.strictEqual(sent[sent.length - 1].kind, 'dash');
 assert(!seen('https://a.test/seg1.aac', 'audio/aac', 4000000, 21), 'aac pieces stay out once there is a playlist');
 assert(!seen('https://a.test/seg1.ts', 'video/mp2t', 4000000, 21), 'and ts pieces');
 assert(!seen('https://a.test/seg1.m4s', 'audio/mp4', 4000000, 20), 'm4s never');
+
+// A player that made no request (media.js heard it): listed a moment later, with the size an earlier request announced.
+const player = (url, tab) => on.message({ type: 'media', url: url, audio: true }, { tab: { id: tab, url: 'https://site.test/again' }, url: 'https://site.test/again' });
+assert(seen('https://a.test/held.mp3', 'audio/mpeg', 1400000, 30), 'first request');
+on.before({ tabId: 30, frameId: 0 });
+player('https://a.test/held.mp3', 30);
+player('https://a.test/never-asked.mp3', 30);
+player('https://a.test/blip.mp3', 30);
+const before = sent.length;
+setTimeout(() => {
+  const late = sent.slice(before).map((m) => [m.url.split('/').pop(), m.size, m.mime]);
+  assert.strictEqual(JSON.stringify(late), JSON.stringify([['held.mp3', 1400000, 'audio/mpeg'], ['never-asked.mp3', -1, 'audio/mp3']]));
+  console.log('sniffer: page players passed');
+}, 1700);
 
 on.port({ id: 5, url: 'https://site.test/f' });
 setTimeout(() => {

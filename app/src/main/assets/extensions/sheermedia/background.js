@@ -98,20 +98,56 @@ function onHeaders(d) {
   // The size a slice announces is the slice's own, so it says nothing about the whole.
   const size = sliced ? -1 : sizeOf(h);
   const audio = /^audio\//.test(mime) || AUDIO_PATH.test(path);
-  if (kind === 'file' && size >= 0 && size < (audio ? MIN_AUDIO : MIN_FILE)) return;
-
-  const key = tab + '|' + address;
-  const now = Date.now();
-  if (recent.has(key) && now - recent.get(key) < 60000) return;
-  recent.set(key, now);
-  if (recent.size > 3000) recent.clear();
+  if (kind === 'file' && size >= 0 && size < (audio ? MIN_AUDIO : MIN_FILE)) {
+    remember(address, null);
+    return;
+  }
 
   const anc = d.frameAncestors;
   // A file opened by its own address is its own page.
   const page = worker ? worker.url : d.type === 'main_frame' ? d.url
     : anc && anc.length ? anc[anc.length - 1].url : (d.documentUrl || d.originUrl || '');
+  remember(address, { kind: kind, mime: mime, size: size });
+  send(tab, kind, address, mime, size, page);
+}
+
+// What each address's response said, or null when it was too small to list.
+const known = new Map();
+function remember(address, what) {
+  known.set(address, what);
+  if (known.size > 500) known.delete(known.keys().next().value);
+}
+
+function send(tab, kind, address, mime, size, page) {
+  const key = tab + '|' + address;
+  const now = Date.now();
+  if (recent.has(key) && now - recent.get(key) < 60000) return;
+  recent.set(key, now);
+  if (recent.size > 3000) recent.clear();
   browser.runtime.sendNativeMessage(APP, { kind: kind, url: address, mime: mime, size: size, tab: tab, page: page }).catch(function () {});
 }
+
+// From media.js: what the page's players hold. Waits a moment, so that the request (when there is one) is listed first, with its size.
+browser.runtime.onMessage.addListener(function (m, sender) {
+  if (!m || m.type !== 'media' || !sender || !sender.tab || typeof m.url !== 'string' || !/^https?:/.test(m.url)) return undefined;
+  let url;
+  try { url = new URL(m.url); } catch (e) { return undefined; }
+  if (SKIP_HOST.test(url.hostname)) return undefined;
+  const tab = sender.tab.id;
+  const address = SLICE_HOST.test(url.hostname) ? wholeAddress(m.url) : m.url.split('#')[0];
+  const page = sender.tab.url || sender.url;
+  setTimeout(function () {
+    const was = known.get(address);
+    if (was === null) return;
+    const path = url.pathname.toLowerCase();
+    const kind = was ? was.kind : /\.m3u8$/.test(path) ? 'hls' : /\.mpd$/.test(path) ? 'dash' : 'file';
+    const mime = was ? was.mime : !m.audio ? 'video/mp4'
+      : AUDIO_PATH.test(path) ? 'audio/' + path.slice(path.lastIndexOf('.') + 1) : 'audio/mpeg';
+    if (kind !== 'file') streaming.add(tab);
+    send(tab, kind, address, mime, was ? was.size : -1, page);
+  }, 1500);
+  return undefined;
+});
 
 browser.webRequest.onHeadersReceived.addListener(
   onHeaders,

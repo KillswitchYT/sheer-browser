@@ -1,5 +1,8 @@
 // The media sniffer and the cookie port in sheermedia/background.js, with a stand-in for the browser. Run: node sniffer.test.js
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
+// Without "geckoViewAddons" the engine takes every message to the app for a desktop helper program and drops it, silently.
+const manifest = JSON.parse(fs.readFileSync(__dirname + '/../app/src/main/assets/extensions/sheermedia/manifest.json', 'utf8'));
+['geckoViewAddons', 'nativeMessaging'].forEach((p) => assert(manifest.permissions.includes(p), 'manifest permission ' + p));
 const sent = [], on = {}, port = { posted: [], postMessage(m) { this.posted.push(m); } };
 const all = {};
 const listener = (name) => ({ addListener: (f) => { (all[name] = all[name] || []).push(f); on[name] = (...a) => all[name].forEach((g) => g(...a)); } });

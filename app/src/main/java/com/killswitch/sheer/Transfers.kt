@@ -67,6 +67,7 @@ object Transfers {
 
     fun fail(t: Transfer, reason: String = "") {
         main.post {
+            if (!t.cancelled) Keep.app?.let { Finished.tell(it, t.name, false) }
             if (t.cancelled) {
                 list.remove(t)
             } else {
@@ -90,6 +91,7 @@ object Transfers {
             if (n < 0) break
             out.write(buf, 0, n)
             sum += n
+            DownloadPrefs.pace.spent(n)
             val now = SystemClock.elapsedRealtime()
             if (now - mark >= 250) {
                 val rate = (sum - markBytes) * 1000 / (now - mark)

@@ -1,5 +1,10 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.speedLabel
+import com.killswitch.sheer.Torrents
+import com.killswitch.sheer.TorrentRow
+import com.killswitch.sheer.DownloadPrefs
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -123,7 +128,7 @@ private fun PartsHeader(job: PartsJob, browser: Browser, ctx: Context, modifier:
     val going = job.parts.any { !it.done && !it.paused && it.phase != PartRun.FAILED }
     val status = buildString {
         append("$doneN of ${job.count} parts done  \u2022  ${sizeLabel(have)} of ${sizeLabel(job.total)}")
-        if (speed > 0) append("  \u2022  ${sizeLabel(speed)}/s")
+        if (speed > 0) append("  \u2022  ${speedLabel(speed, DownloadPrefs.bits(ctx))}")
     }
     val all = if (going) "Pause all" else "Resume all"
     Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
@@ -176,7 +181,7 @@ private fun WholeRow(job: PartsJob, browser: Browser, ctx: Context, onOpen: () -
         p.phase == PartRun.CHECKING -> "Finishing"
         p.phase == PartRun.RUNNING -> buildString {
             append("${sizeLabel(have)} of ${sizeLabel(p.length)}")
-            if (p.speed > 0) append("  \u2022  ${sizeLabel(p.speed)}/s  \u2022  ${etaLabel((p.length - have) / p.speed)}")
+            if (p.speed > 0) append("  \u2022  ${speedLabel(p.speed, DownloadPrefs.bits(ctx))}  \u2022  ${etaLabel((p.length - have) / p.speed)}")
         }
         p.paused -> "Paused  \u2022  ${sizeLabel(have)} of ${sizeLabel(p.length)}"
         else -> "Starting"
@@ -231,7 +236,7 @@ private fun PartRow(p: PartRun, browser: Browser, ctx: Context, onOpen: () -> Un
         p.phase == PartRun.CHECKING -> "Checking the part"
         p.phase == PartRun.RUNNING -> buildString {
             append("${sizeLabel(have)} of ${sizeLabel(p.length)}")
-            if (p.speed > 0) append("  \u2022  ${sizeLabel(p.speed)}/s  \u2022  ${etaLabel((p.length - have) / p.speed)}")
+            if (p.speed > 0) append("  \u2022  ${speedLabel(p.speed, DownloadPrefs.bits(ctx))}  \u2022  ${etaLabel((p.length - have) / p.speed)}")
         }
         p.paused -> "Paused  \u2022  ${sizeLabel(have)} of ${sizeLabel(p.length)}"
         else -> "Waiting for its turn"
@@ -267,6 +272,7 @@ private fun PartRow(p: PartRun, browser: Browser, ctx: Context, onOpen: () -> Un
 
 @Composable
 private fun TransferRow(t: Transfer, modifier: Modifier) {
+    val bits = DownloadPrefs.bits(LocalContext.current)
     val failed = t.state == 1
     val finished = t.state == 2
     val fraction = when {
@@ -282,7 +288,7 @@ private fun TransferRow(t: Transfer, modifier: Modifier) {
             val parts = ArrayList<String>()
             if (t.label.isNotEmpty()) parts.add(t.label)
             if (t.total > 0) parts.add("${sizeLabel(t.done)} of ${sizeLabel(t.total)}") else if (t.done > 0) parts.add(sizeLabel(t.done))
-            if (t.speed > 0) parts.add(sizeLabel(t.speed) + "/s")
+            if (t.speed > 0) parts.add(speedLabel(t.speed, bits))
             if (t.total > 0 && t.speed > 0 && t.done <= t.total && t.fraction < 0f) {
                 parts.add(etaLabel((t.total - t.done) / t.speed))
             } else if (t.fraction > 0.03f && t.fraction < 1f) {
@@ -316,6 +322,57 @@ private fun TransferRow(t: Transfer, modifier: Modifier) {
 }
 
 /** What was downloaded, newest first, by day. The files are in the phone's Downloads folder; running ones sit on top with a progress bar. */
+@Composable
+private fun TorrentLine(r: TorrentRow, ctx: Context, modifier: Modifier) {
+    val bits = DownloadPrefs.bits(ctx)
+    val status = buildString {
+        append(r.state)
+        if (r.wanted > 0) append("  \u2022  ${sizeLabel(r.done)} of ${sizeLabel(r.wanted)}")
+        if (r.downRate > 0 && !r.finished) append("  \u2022  ${speedLabel(r.downRate, bits)}")
+        if (r.upRate > 0) append("  \u2022  up ${speedLabel(r.upRate, bits)}")
+        if (Torrents.busy(r)) append("  \u2022  ${r.peers} peers")
+        r.error?.let { append("  \u2022  $it") }
+    }
+    val toggle = if (r.paused) "Resume" else "Pause"
+    Row(modifier.fillMaxWidth().topHairline(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f)
+                .pressable {
+                    if (r.finished) runCatching { ctx.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                .padding(vertical = 14.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (r.finished) Ic.Check else Ic.Download, Aura.AccentText, Modifier.size(26.dp))
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(r.name, style = ts(16f, weight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                ProgressLine(if (r.wanted > 0) r.done.toFloat() / r.wanted else -1f)
+                Spacer(Modifier.height(6.dp))
+                BasicText(status, style = ts(13f, Aura.Muted), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (!r.finished) {
+            Box(
+                Modifier.semantics { contentDescription = toggle }
+                    .pressable { if (r.paused) Torrents.resume(r.id) else Torrents.pause(r.id) }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+            ) { BasicText(toggle, style = ts(14f, Aura.AccentText, FontWeight.Bold)) }
+        }
+        Box(
+            Modifier.semantics { contentDescription = "Remove this torrent" }.pressable {
+                val choices = listOf(Choice("keep", "Remove, keep the files"), Choice("delete", "Remove and delete the files"))
+                PageAsks.show(
+                    Ask("Remove this torrent?", r.name, no = "Cancel", choices = choices) { yes, _, picked ->
+                        if (yes) Torrents.remove(r.id, picked.firstOrNull() == "delete")
+                    },
+                )
+            }.padding(14.dp),
+        ) { Icon(Ic.Close, Aura.Muted, Modifier.size(20.dp)) }
+    }
+}
+
 @Composable
 fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, onOpen: () -> Unit) {
     val ctx = LocalContext.current
@@ -369,6 +426,7 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
         val live = Transfers.list
         if (query.isBlank() && kind == 0) {
             items(live, key = { "live-${it.id}" }) { t -> TransferRow(t, Modifier.animateItem()) }
+            items(Torrents.rows, key = { "torrent-${it.id}" }) { r -> TorrentLine(r, ctx, Modifier.animateItem()) }
             for (job in PartsJobs.jobs) {
                 if (job.whole) {
                     if (!job.finished) item(key = "pj-${job.id}") { WholeRow(job, browser, ctx, onOpen, Modifier.animateItem()) }
@@ -380,7 +438,7 @@ fun DownloadsTab(browser: Browser, pad: PaddingValues, seen: MutableSet<Any>, on
         }
         when {
             list == null -> item { Spacer(Modifier.height(40.dp)) }
-            list.isEmpty() && query.isBlank() && kind == 0 && (live.isNotEmpty() || PartsJobs.jobs.isNotEmpty()) -> {}
+            list.isEmpty() && query.isBlank() && kind == 0 && (live.isNotEmpty() || PartsJobs.jobs.isNotEmpty() || Torrents.rows.isNotEmpty()) -> {}
             list.isEmpty() && query.isBlank() && kind == 0 -> item {
                 EmptyState(Ic.Download, "Nothing downloaded yet", "Files you download are saved in your phone's Downloads folder and listed here.", "Open a page", onOpen)
             }

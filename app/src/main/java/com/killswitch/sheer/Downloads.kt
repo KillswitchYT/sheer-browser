@@ -29,10 +29,7 @@ object Downloads {
     /** Through the engine's network stack, which shares connections anyway. */
     internal const val CONNECTIONS = 8
 
-    /** Through [Direct], where each one is a connection of its own. */
-    private const val DIRECT_CONNECTIONS = 32
-
-    internal fun connections(app: Context): Int = if (Net.directAllowed(app)) DIRECT_CONNECTIONS else CONNECTIONS
+    internal fun connections(app: Context): Int = DownloadPrefs.parts(app).let { if (Net.directAllowed(app)) it else minOf(it, CONNECTIONS) }
 
     /** A link or button on a page that sends a file. Asks first (unless switched off), because the site already started sending. */
     fun save(browser: Browser, app: Context, response: WebResponse, referer: String? = null, incognito: Boolean = false) {
@@ -62,7 +59,7 @@ object Downloads {
             } else {
                 browser.toast("Downloading $name")
                 val transfer = Transfers.start(name, source, size)
-                Thread { write(browser, app, name, mime, body, source, transfer, fast) }.start()
+                Thread { write(browser, app, name, mime, body, source, transfer, fast) { Net.fetch(app, response.uri, referer, incognito = incognito).body } }.start()
             }
         }
         // Part of this file is already here: always say so, even when questions are switched off, or it would start over next to it.
@@ -196,7 +193,7 @@ object Downloads {
         val meter = Meter(t, f.total)
         val direct = Net.direct(app, f.referer, false, f.incognito)
         val open = { from: Long, to: Long -> Net.ranged(app, direct, f.url, f.referer, from, to, f.total, f.incognito) }
-        Segmented(f.total, ch, connections(app), open, { meter.add(it) }, { t.cancelled }, { t.open.add(it) }).run(first)
+        Segmented(f.total, ch, connections(app), open, { meter.add(it); DownloadPrefs.pace.spent(it.toInt()) }, { t.cancelled }, { t.open.add(it) }).run(first)
         return f.total
     }
 
@@ -236,9 +233,11 @@ object Downloads {
         return header(h, "content-length")?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
     }
 
-    internal fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer, fast: Fast? = null) {
-        try {
-            body.use { input ->
+    internal fun write(browser: Browser, app: Context, name: String, mime: String, body: InputStream, source: String, transfer: Transfer, fast: Fast? = null, again: (() -> InputStream?)? = null) {
+        var source0 = body
+        var tried = 0
+        while (true) try {
+            source0.use { input ->
                 if (Build.VERSION.SDK_INT >= 29) {
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -282,10 +281,20 @@ object Downloads {
                     }
                 }
             }
-            browser.toast("Saved to Downloads: $name")
+            return
         } catch (e: Exception) {
+            // "Restart links that can't resume": ask for the file again and write it from the start.
+            if (!transfer.cancelled && again != null && DownloadPrefs.restart(app) && DownloadPrefs.mayRetry(app, ++tried)) {
+                DownloadPrefs.pause(app) { transfer.cancelled }
+                val next = if (transfer.cancelled) null else runCatching { again() }.getOrNull()
+                if (next != null) {
+                    source0 = next
+                    continue
+                }
+            }
             Transfers.fail(transfer, if (transfer.cancelled) "" else why(browser, app, name, e, transfer.done))
-            browser.toast(if (transfer.cancelled) "Download canceled" else "Download failed")
+            if (transfer.cancelled) browser.toast("Download canceled")
+            return
         }
     }
 

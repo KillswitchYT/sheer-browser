@@ -56,12 +56,17 @@ object DownloadLog {
     fun add(c: Context, name: String, mime: String, size: Long, uri: String, source: String) {
         io.execute {
             runCatching {
+                // Sorting or moving can change the address the row has to point at.
+                val at = Finished.tidy(c, name, mime, uri)
                 db(c).execSQL(
                     "INSERT INTO items(name, mime, size, uri, source, time) VALUES(?, ?, ?, ?, ?, ?)",
-                    arrayOf<Any>(name, mime, size, uri, source, System.currentTimeMillis()),
+                    arrayOf<Any>(name, mime, size, at, source, System.currentTimeMillis()),
                 )
+                val keep = DownloadPrefs.clearAfter(c)
+                if (keep != 0) db(c).execSQL("DELETE FROM items WHERE time <= ?", arrayOf<Any>(System.currentTimeMillis() - maxOf(keep, 0) * 86_400_000L))
                 changed()
             }
+            runCatching { Finished.tell(c.applicationContext, name, true) }
         }
     }
 

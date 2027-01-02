@@ -454,3 +454,15 @@ cfinite.com still listed nothing after 0.1.95 while other sites worked. Its play
 A stream with no picture is saved .m4a (AAC) or .mp3 instead of .mp4. An audio file in a format outside mp3, m4a, wav, ogg, flac (`AudioFormats.COMMON`) asks: MP3, M4A, WAV or keep (`MediaDownload.askFormat`, waits 10 min). `AudioConvert` decodes with MediaExtractor/MediaCodec, so formats Android cannot open (WMA and such) are saved as they are with a toast. **MP3 encoder:** `app/src/main/java/net/sourceforge/lame` is java-lame (LGPL 3.0, see LICENSE there), copied without the desktop-only files. No new dependency or permission. Tests: `audioTests()`. AudioConvert compiles against android-23 android.jar (apt android-sdk-platform-23) but has never run.
 
 **cfinite.com:** still lists nothing on the phone (0.1.96). Do not guess again: get a screenshot first.
+
+## 48. Download settings from 1DM+, and torrents (0.1.98, owner asked for both)
+
+**Settings** (Settings > Downloads): keys `dl*` in DownloadPrefs, pure rules in `DownloadRules.kt` (speed limit, turns, retry), finish actions in `Finished.kt` (hooked in `DownloadLog.add`). Defaults differ from 1DM+ on purpose: 32 parts (theirs 7), sorting off. A stream that fails starts over, capped at 10 tries when retries are unlimited.
+
+**Torrents:** jlibtorrent 2.1.3.5 (FrostWire, MIT), jars from its GitHub release in `app/libs` (checksums checked), arm64 native only. `TorrentEngine.kt` (no Android; run here with the linux jar: magnet from a second engine, byte-identical download, restart, remove), `Torrents.kt` (app side, torrent settings `t*`). Ways in: address bar, link taps, .torrent answers, other apps (intent filters). Always asks first. Files go to Download/Sheer torrents (Android 11+). Torrent settings with no effect yet are simply absent: file choice inside a torrent, first and last pieces first, IP filter, RSS.
+
+**Threat note.** Torrent peers and trackers see the phone's real address. libtorrent makes its own connections: Sheer's Tor mode, secure DNS and content blocking do not apply, so the engine is shut down entirely while Tor mode is on (checked every second; NEVER let it run under Tor). UPnP and NAT-PMP open a port on the router (both can be switched off). Tracker certificates are checked by default (1DM+ does not). New permission: ACCESS_NETWORK_STATE, for "Wi-Fi only".
+
+**Also in this build:** found media now goes to the tab on screen when it is the same site (the cfinite case: a second tab of the site was taking the file).
+
+**Unverified on the phone:** all of it. Not done: scheduled downloads, proxy.

@@ -1,5 +1,8 @@
 package com.killswitch.sheer.ui
 
+import com.killswitch.sheer.Torrents
+import com.killswitch.sheer.DownloadPrefs
+import androidx.compose.foundation.layout.widthIn
 import com.killswitch.sheer.Langs
 import com.killswitch.sheer.Dns
 import com.killswitch.sheer.Autofill
@@ -845,15 +848,134 @@ private fun DownloadsPage(seen: MutableSet<Any>) {
     val ctx = LocalContext.current
     var askDl by remember { mutableStateOf(Settings.askDownload(ctx)) }
     var fastDl by remember { mutableStateOf(Settings.fastDownloads(ctx)) }
+    var version by remember { mutableStateOf(0) }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            Settings.setStr(ctx, "dlmove", uri.toString())
+            version++
+        }
+    }
+    fun int(key: String, def: Int): Int {
+        version
+        return Settings.int(ctx, key, def)
+    }
+    fun str(key: String): String {
+        version
+        return Settings.str(ctx, key)
+    }
+    fun save(key: String, value: Int) {
+        Settings.setInt(ctx, key, value)
+        DownloadPrefs.apply(ctx)
+        if (key.startsWith("t")) Torrents.applySettings(ctx)
+        version++
+    }
+    fun write(key: String, value: String) {
+        Settings.setStr(ctx, key, value.trim())
+        if (key.startsWith("t")) Torrents.applySettings(ctx)
+        version++
+    }
+    val numbers = { list: List<Int> -> list.map { it to it.toString() } }
+    val speeds = listOf(0 to "No limit", 256 to "256 KB/s", 512 to "512 KB/s", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s", 10240 to "10 MB/s")
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Group(0, seen, "dl", null) {
-            ToggleRow("Ask before downloading", "Shows the file name, size and site first. Cancel stops it before anything is saved.", askDl, true) { askDl = it; Settings.flag(ctx, "askdl", it) }
-            ToggleRow(
-                "Fast downloads",
-                "Big files come over 8 connections at once and can be paused or continued later, even from a new link. Off: one plain stream that cannot be continued (for sites whose link works only once).",
-                fastDl, false,
-            ) { fastDl = it; Settings.flag(ctx, "fastdl", it) }
+            ToggleRow("Ask before downloading", "Shows the file name, size and site first.", askDl, true) { askDl = it; Settings.flag(ctx, "askdl", it) }
+            ToggleRow("Fast downloads", "Several connections at once, and pause or continue later.", fastDl, false) { fastDl = it; Settings.flag(ctx, "fastdl", it) }
+            PickRow("Parts per file", "Connections used for one file.", int("dlparts", 32), numbers(listOf(1, 2, 4, 7, 16, 32)), false) { save("dlparts", it) }
+            PickRow("Downloads at once", "The rest wait their turn.", int("dlmax", 2), listOf(1 to "1", 2 to "2", 3 to "3", 5 to "5", 0 to "No limit"), false) { save("dlmax", it) }
+            PickRow("Speed limit", "For all downloads together.", int("dlspeed", 0), speeds, false) { save("dlspeed", it) }
+            ToggleRow("Wi-Fi only", "Wait while on mobile data.", int("dlwifi", 0) == 1, false) { save("dlwifi", if (it) 1 else 0) }
+            PickRow("Stop when battery is low", "Unless the phone is charging.", int("dlbatt", 0), listOf(0 to "Off", 10 to "At 10%", 15 to "At 15%", 20 to "At 20%", 30 to "At 30%"), false) { save("dlbatt", it) }
         }
+        Group(1, seen, "dlfail", "When something fails") {
+            ToggleRow("Retry failed downloads", "Try again by itself.", int("dlretry", 1) == 1, true) { save("dlretry", if (it) 1 else 0) }
+            PickRow("Retries", "How many times.", int("dlretries", 0), listOf(3 to "3", 10 to "10", 100 to "100", 0 to "No limit"), false) { save("dlretries", it) }
+            PickRow("Wait between retries", "Seconds between two tries.", int("dlwait", 5), listOf(2 to "2 s", 5 to "5 s", 15 to "15 s", 60 to "1 min"), false) { save("dlwait", it) }
+            PickRow("Connection timeout", "How long to wait for a site.", int("dltimeout", 60), listOf(15 to "15 s", 30 to "30 s", 60 to "60 s", 120 to "2 min"), false) { save("dltimeout", it) }
+            ToggleRow("Restart links that can't resume", "Start the file over after a failure.", int("dlrestart", 0) == 1, false) { save("dlrestart", if (it) 1 else 0) }
+        }
+        Group(2, seen, "dlfile", "Files") {
+            ToggleRow("Sort into folders by type", "Video, audio, documents and so on inside Download.", int("dlsort", 0) == 1, true) { save("dlsort", if (it) 1 else 0) }
+            PickRow(
+                "Move finished files", "To a folder you choose.", if (str("dlmove").isEmpty()) 0 else 1,
+                listOf(0 to "Off", 1 to "Choose a folder"), false,
+            ) { if (it == 1) folder.launch(null) else write("dlmove", "") }
+            ToggleRow("Convert .ts to .mp4", "After saving a stream.", int("dlts", 1) == 1, false) { save("dlts", if (it) 1 else 0) }
+            ToggleRow("Join streams with missing pieces", "Leaves a short gap instead of failing.", int("dljoin", 0) == 1, false) { save("dljoin", if (it) 1 else 0) }
+            EditRow("Download user agent", "How downloads name the browser to sites.", str("dlua"), "Default", false) { write("dlua", it) }
+        }
+        Group(3, seen, "dldone", "Finished and alerts") {
+            PickRow("Clear finished from list", "The files stay.", int("dlclear", 0), listOf(0 to "Never", -1 to "At once", 1 to "After a day", 7 to "After a week", 30 to "After a month"), true) { save("dlclear", it) }
+            ToggleRow("Speed in bits", "Mbit/s instead of MB/s.", int("dlbits", 0) == 1, false) { save("dlbits", if (it) 1 else 0) }
+            ToggleRow("Progress bar in notification", "A bar under the text.", int("dlbar", 1) == 1, false) { save("dlbar", if (it) 1 else 0) }
+            ToggleRow("Hide notification on lock screen", "Names stay private.", int("dlhide", 0) == 1, false) { save("dlhide", if (it) 1 else 0) }
+            ToggleRow("Sound when done", "On finish or failure.", int("dlsound", 0) == 1, false) { save("dlsound", if (it) 1 else 0) }
+            ToggleRow("Vibrate when done", "On finish or failure.", int("dlvib", 0) == 1, false) { save("dlvib", if (it) 1 else 0) }
+            ToggleRow("Message when done", "A short message on finish or failure.", int("dlmsg", 1) == 1, false) { save("dlmsg", if (it) 1 else 0) }
+        }
+        Group(4, seen, "torrent", "Torrents") {
+            ToggleRow("Torrents", "Open magnet links and .torrent files.", int("ton", 1) == 1, true) { save("ton", if (it) 1 else 0) }
+            PickRow("Torrents at once", "The rest wait their turn.", int("tmax", 2), listOf(1 to "1", 2 to "2", 3 to "3", 5 to "5", 0 to "No limit"), false) { save("tmax", it) }
+            PickRow("Torrent download limit", "Speed limit for torrents.", int("tdown", 0), speeds, false) { save("tdown", it) }
+            PickRow("Torrent upload limit", "What you send to others.", int("tup", 0), listOf(0 to "No limit", 32 to "32 KB/s", 128 to "128 KB/s", 512 to "512 KB/s", 1024 to "1 MB/s"), false) { save("tup", it) }
+            ToggleRow("Keep seeding when done", "Go on sharing a finished torrent.", int("tseed", 0) == 1, false) { save("tseed", if (it) 1 else 0) }
+            ToggleRow("Download in order", "For new torrents, from the first piece to the last.", int("tseq", 0) == 1, false) { save("tseq", if (it) 1 else 0) }
+            PickRow("Max connections", "Peers connected at once.", int("tconn", 500), numbers(listOf(50, 100, 200, 500)), false) { save("tconn", it) }
+            PickRow("Encryption", "Hiding torrent traffic from the network.", int("tenc", 0), listOf(0 to "Allow", 1 to "Require", 2 to "Off"), false) { save("tenc", it) }
+        }
+        Group(5, seen, "torrentnet", "Torrent network") {
+            ToggleRow("DHT", "Find peers without a tracker.", int("tdht", 1) == 1, true) { save("tdht", if (it) 1 else 0) }
+            ToggleRow("Peer exchange", "Peers tell each other about peers.", int("tpex", 1) == 1, false) { save("tpex", if (it) 1 else 0) }
+            ToggleRow("Local peer discovery", "Find peers on your own network.", int("tlsd", 1) == 1, false) { save("tlsd", if (it) 1 else 0) }
+            ToggleRow("\u00b5TP", "A transport that gives way to other traffic.", int("tutp", 0) == 1, false) { save("tutp", if (it) 1 else 0) }
+            ToggleRow("UPnP", "Ask the router to let peers in.", int("tupnp", 1) == 1, false) { save("tupnp", if (it) 1 else 0) }
+            ToggleRow("NAT-PMP", "Another way to ask the router.", int("tnatpmp", 1) == 1, false) { save("tnatpmp", if (it) 1 else 0) }
+            ToggleRow("Random port", "A new port each start.", int("trandom", 1) == 1, false) { save("trandom", if (it) 1 else 0) }
+            EditRow("Port", "Used when random port is off.", int("tport", 6881).toString(), "6881", false) { v -> v.trim().toIntOrNull()?.takeIf { it in 1024..65535 }?.let { save("tport", it) } }
+            ToggleRow("Announce to all trackers", "Ask every tracker, not one at a time.", int("talltr", 1) == 1, false) { save("talltr", if (it) 1 else 0) }
+            ToggleRow("Check tracker certificates", "Refuse trackers that fail the HTTPS check.", int("tcert", 1) == 1, false) { save("tcert", if (it) 1 else 0) }
+            EditRow("Extra trackers", "Added to every new torrent, separated by spaces.", str("ttrackers"), "None", false) { write("ttrackers", it) }
+            EditRow("Client name", "What peers are told you run.", str("tname"), "Default", false) { write("tname", it) }
+        }
+    }
+}
+
+/** A setting with a few named values: tap to choose. */
+@Composable
+private fun PickRow(title: String, sub: String, value: Int, options: List<Pair<Int, String>>, first: Boolean, onPick: (Int) -> Unit) {
+    val shown = options.firstOrNull { it.first == value }?.second ?: value.toString()
+    Row(
+        Modifier.fillMaxWidth().pressable {
+            val choices = options.map { Choice(it.first.toString(), it.second, selected = it.first == value) }
+            PageAsks.show(
+                Ask(title, "", no = "Cancel", choices = choices) { yes, _, picked ->
+                    val n = picked.firstOrNull()?.toIntOrNull()
+                    if (yes && n != null) onPick(n)
+                },
+            )
+        }.then(if (first) Modifier else Modifier.topHairline()).padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(title, Modifier.weight(1f), style = ts(16f, weight = FontWeight.Bold))
+        Spacer(Modifier.size(14.dp))
+        BasicText(shown, style = ts(15f, Aura.Muted))
+    }
+}
+
+/** A setting that is typed in. [empty] is shown while there is nothing. */
+@Composable
+private fun EditRow(title: String, sub: String, value: String, empty: String, first: Boolean, onSave: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pressable {
+            PageAsks.show(
+                Ask(title, "", "Save", "Cancel", input = value) { yes, text, _ -> if (yes) onSave(text) },
+            )
+        }.then(if (first) Modifier else Modifier.topHairline()).padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(title, Modifier.weight(1f), style = ts(16f, weight = FontWeight.Bold))
+        Spacer(Modifier.size(14.dp))
+        BasicText(value.ifEmpty { empty }, Modifier.widthIn(max = 150.dp), style = ts(15f, Aura.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -112,8 +112,27 @@ object PartsRunner {
         try {
             p.note = ""
             waitForSpace(app, p)
-            p.phase = PartRun.RUNNING
-            download(app, p)
+            DownloadPrefs.hold(app) { p.stop }
+            if (!DownloadPrefs.turns.enter({ DownloadPrefs.atOnce(app) }, { p.stop }) { p.note = "Waiting for its turn" }) throw IOException("cancelled")
+            try {
+                var tried = 0
+                while (true) {
+                    try {
+                        p.note = ""
+                        p.phase = PartRun.RUNNING
+                        download(app, p)
+                        break
+                    } catch (e: Exception) {
+                        if (p.stop || job.removed || hopeless(e.message.orEmpty()) || !DownloadPrefs.mayRetry(app, ++tried)) throw e
+                        p.note = "Retrying"
+                        p.speed = 0
+                        DownloadPrefs.pause(app) { p.stop }
+                        if (p.stop) throw e
+                    }
+                }
+            } finally {
+                DownloadPrefs.turns.leave()
+            }
             p.phase = PartRun.CHECKING
             seal(app, p)
             p.bytes = p.length
@@ -178,7 +197,7 @@ object PartsRunner {
                         val r = Net.fetch(app, job.url, job.referer, "bytes=$from-$to", incognito = job.incognito)
                         RangeAnswer(r.statusCode, Downloads.header(r.headers, "content-range"), r.body)
                     }
-                }, { rate.add(it) }, { saveSoon(app, job) }, { p.stop }, { p.open.add(it) },
+                }, { rate.add(it); DownloadPrefs.pace.spent(it.toInt()) }, { saveSoon(app, job) }, { p.stop }, { p.open.add(it) },
                 p.index * job.partSize,
             ).run()
         }

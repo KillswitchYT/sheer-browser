@@ -65,6 +65,21 @@ object Keep {
         var fracKnown = true
         var waiting = false
         var pausable = false
+        for (r in Torrents.latest) {
+            if (!Torrents.busy(r)) continue
+            items++
+            name = r.name
+            speed += r.downRate
+            done += r.done
+            if (r.wanted > 0) {
+                total += r.wanted
+                fracSum += r.done.toFloat() / r.wanted
+            } else {
+                sizesKnown = false
+                fracKnown = false
+            }
+            pausable = true
+        }
         for (t in Transfers.list.toList()) {
             if (t.state != 0) continue
             items++
@@ -133,7 +148,10 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == PAUSE) for (j in PartsJobs.jobs.toList()) PartsRunner.pauseAll(applicationContext, j)
+        if (intent?.action == PAUSE) {
+            for (j in PartsJobs.jobs.toList()) PartsRunner.pauseAll(applicationContext, j)
+            Torrents.pauseAll()
+        }
         // Android wants this within five seconds of startForegroundService, so it comes before anything else.
         try {
             ServiceCompat.startForeground(
@@ -161,12 +179,15 @@ class DownloadService : Service() {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags)
         val bits = ArrayList<String>()
-        if (s.waiting) {
+        val held = DownloadPrefs.blocked(this)
+        if (held != null) {
+            bits.add(held)
+        } else if (s.waiting) {
             bits.add("Waiting for space on the phone")
         } else {
             if (s.pct >= 0) bits.add("${s.pct}%")
             if (s.items == 1 && s.total > 0) bits.add("${sizeLabel(s.done)} of ${sizeLabel(s.total)}")
-            if (s.speed > 0) bits.add(sizeLabel(s.speed) + "/s")
+            if (s.speed > 0) bits.add(speedLabel(s.speed, DownloadPrefs.bits(this)))
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -178,7 +199,8 @@ class DownloadService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setProgress(100, maxOf(s.pct, 0), s.pct < 0)
+        if (DownloadPrefs.bar(this)) b.setProgress(100, maxOf(s.pct, 0), s.pct < 0)
+        if (DownloadPrefs.hideOnLock(this)) b.setVisibility(NotificationCompat.VISIBILITY_SECRET)
         if (s.pausable) {
             val pause = PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(PAUSE), flags)
             b.addAction(0, "Pause", pause)

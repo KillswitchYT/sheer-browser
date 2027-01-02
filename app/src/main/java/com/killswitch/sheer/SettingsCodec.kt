@@ -14,8 +14,11 @@ object SettingsCodec {
         "afaddr", "afcards", "askdl", "autotext", "bwaskupd", "bwfill", "bwgenlen", "bwlock", "bwsave", "calm", "cap60", "cbanner", "etp", "fastdl",
         "fastpage", "flatpanels", "frost2", "fzoom", "https", "linkapps", "passkeys", "pip", "pmode", "privlock", "pullr", "pw_bw", "realblocks", "sb",
         "se2", "skiphid", "sugonline", "testhide", "textpct", "th", "top", "tr_online", "under",
+        "dlparts", "dlmax", "dlspeed", "dlwifi", "dlbatt", "dlretry", "dlretries", "dlwait", "dltimeout", "dlrestart", "dlsort", "dlts", "dljoin",
+        "dlclear", "dlbits", "dlbar", "dlhide", "dlsound", "dlvib", "dlmsg", "ton", "tdown", "tup", "tconn", "tmax", "trandom", "tport", "tdht",
+        "tlsd", "tpex", "tutp", "tupnp", "tnatpmp", "tseq", "tseed", "tenc", "talltr", "tcert",
     )
-    val STRING_KEYS = setOf("cse", "dns", "home", "lang")
+    val STRING_KEYS = setOf("dlua", "tname", "ttrackers", "cse", "dns", "home", "lang")
 
     const val MARK = "sheer_settings"
 

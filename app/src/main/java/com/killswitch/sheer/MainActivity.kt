@@ -93,6 +93,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        DownloadPrefs.apply(this)
+        applicationContext.let { self ->
+            DownloadPrefs.pace.gate = { DownloadPrefs.hold(self) }
+            Torrents.restore(self)
+        }
         // If the app died last time, keep one line of why in "Recent stops" (Settings > About) and go on. No popup.
         CrashLog.pending(this)?.let { report -> CrashLog.event(this, "stopped last time: " + report.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(160)) }
         start(b)
@@ -167,6 +172,16 @@ class MainActivity : ComponentActivity() {
         }
         if (i?.action != Intent.ACTION_VIEW) return
         val url = i.dataString ?: return
+        // A magnet link or a .torrent file handed over by another app.
+        val data = i.data
+        if (url.startsWith("magnet:", ignoreCase = true)) {
+            Torrents.offer(browser, applicationContext, url, null)
+            return
+        }
+        if (data != null && i.type == "application/x-bittorrent") {
+            Torrents.offerUri(browser, applicationContext, data)
+            return
+        }
         if (!UrlInput.isWeb(url)) return
         browser.openIncoming(url)
         jump.intValue++ // bring the Browse tab to the front

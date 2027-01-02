@@ -93,4 +93,7 @@ dependencies {
     implementation("info.guardianproject:tor-android:0.4.8.16")
     implementation("info.guardianproject:jtorctl:0.4.5.7")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
+    // Torrents: jlibtorrent (FrostWire, MIT), from its GitHub release 2.1.3.5, checked against its SHA256SUMS. The native half is arm64 only.
+    implementation(files("libs/jlibtorrent-2.1.3.5.jar"))
+    if (abi == "arm64-v8a") implementation(files("libs/jlibtorrent-android-arm64-2.1.3.5.jar"))
 }

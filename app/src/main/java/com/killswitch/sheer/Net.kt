@@ -36,6 +36,7 @@ object Net {
                     if (withOrigin) origin(referer)?.let { b.header("Origin", it) }
                 }
                 if (range != null) b.header("Range", range)
+                DownloadPrefs.agent(app).let { if (it.isNotBlank()) b.header("User-Agent", it) }
                 val flags = if (incognito) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
                 exec.fetch(b.build(), flags).then(
                     object : GeckoResult.OnValueListener<WebResponse, Void> {
@@ -50,14 +51,17 @@ object Net {
                 latch.countDown()
             }
         }
-        if (!latch.await(45, TimeUnit.SECONDS)) throw IOException("no answer from the site")
+        if (!latch.await(DownloadPrefs.timeoutSeconds(app).toLong(), TimeUnit.SECONDS)) throw IOException("no answer from the site")
         (box[1] as? Throwable)?.let { throw IOException(it.message ?: "network error", it) }
         return box[0] as? WebResponse ?: throw IOException("empty answer")
     }
 
     /** A direct client for one download. Private tabs send no cookies through it. */
     fun direct(app: Context, referer: String?, withOrigin: Boolean, incognito: Boolean): Direct =
-        Direct(GeckoSession.getDefaultUserAgent(), referer, withOrigin, { if (incognito) null else EngineCookies.get(it) }, { directAllowed(app) })
+        Direct(
+            DownloadPrefs.agent(app).ifBlank { GeckoSession.getDefaultUserAgent() }, referer, withOrigin,
+            { if (incognito) null else EngineCookies.get(it) }, { directAllowed(app) }, DownloadPrefs.timeoutSeconds(app) * 1000,
+        )
 
     /** The direct client takes the phone's own route and DNS, so it stays off under Tor mode or secure DNS. */
     fun directAllowed(app: Context): Boolean = !Tor.on(app) && Dns.of(Settings.dns(app)) == null

@@ -37,7 +37,6 @@ import javax.crypto.spec.SecretKeySpec
 object MediaDownload {
     /** How many pieces may be fetched ahead of the one being written, so the cache folder stays small. */
     private const val WINDOW = 48
-    private const val WORKERS = 32
 
     private val videoTypes = mapOf(
         "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska",
@@ -84,6 +83,7 @@ object MediaDownload {
         Transfers.progress(transfer, -1f, "Connecting", 0, 0)
         browser.toast("Downloading $name")
         Thread {
+            if (!turn(app, transfer)) return@Thread
             try {
                 val r = Net.fetch(app, item.url, item.page.ifEmpty { pageUrl }, incognito = incognito)
                 if (r.statusCode !in 200..299) throw IOException("HTTP ${r.statusCode}")
@@ -105,10 +105,12 @@ object MediaDownload {
                     return@Thread
                 }
                 val fast = Downloads.fastFor(app, r.headers, item.url, item.page.ifEmpty { pageUrl }, Downloads.length(r.headers), incognito)
-                Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer, fast)
+                Downloads.write(browser, app, name, mimeOf(name.substringAfterLast('.')), body, site, transfer, fast) { Net.fetch(app, item.url, item.page.ifEmpty { pageUrl }, incognito = incognito).body }
             } catch (e: Exception) {
                 Log.w("SheerMedia", "file failed: ${e.message}")
                 Transfers.fail(transfer, e.message.orEmpty())
+            } finally {
+                DownloadPrefs.turns.leave()
             }
         }.start()
     }
@@ -122,16 +124,32 @@ object MediaDownload {
         Transfers.progress(transfer, -1f, "Reading the stream", 0, 0)
         browser.toast("Downloading $planned")
         Thread {
+            if (!turn(app, transfer)) return@Thread
             val work = File(app.cacheDir, "media-" + System.nanoTime())
             try {
-                work.mkdirs()
-                runStream(browser, app, title, pageUrl, site, item, variant, transfer, work, incognito)
+                var tried = 0
+                while (true) {
+                    try {
+                        work.mkdirs()
+                        runStream(browser, app, title, pageUrl, site, item, variant, transfer, work, incognito)
+                        break
+                    } catch (e: Exception) {
+                        // A stream starts over from the beginning, so "no limit" stops at 10 here.
+                        val limit = DownloadPrefs.retries(app).let { if (it <= 0) 10 else it }
+                        if (transfer.cancelled || hopeless(e.message.orEmpty()) || !mayTry(DownloadPrefs.retry(app), ++tried, limit)) throw e
+                        Transfers.progress(transfer, -1f, "Retrying", 0, 0)
+                        work.deleteRecursively()
+                        DownloadPrefs.pause(app) { transfer.cancelled }
+                        if (transfer.cancelled) throw e
+                    }
+                }
             } catch (e: Exception) {
                 Log.w("SheerMedia", "stream failed: ${e.message}")
                 Transfers.fail(transfer, if (transfer.cancelled) "" else e.message.orEmpty())
                 if (transfer.cancelled) browser.toast("Download canceled")
             } finally {
                 work.deleteRecursively()
+                DownloadPrefs.turns.leave()
             }
         }.start()
     }
@@ -172,7 +190,7 @@ object MediaDownload {
             ready = joined
         } else if (videoList.init != null) {
             ready = videoFile
-        } else if (mux(listOf(videoFile), joined, videoList.seconds, transfer)) {
+        } else if ((DownloadPrefs.rewrapTs(app) || containerOf(videoFile) != "ts") && mux(listOf(videoFile), joined, videoList.seconds, transfer)) {
             ready = joined
         } else {
             if (transfer.cancelled) throw IOException("cancelled")
@@ -260,6 +278,7 @@ object MediaDownload {
             val n = input.read(buf)
             if (n < 0) break
             out.write(buf, 0, n)
+            DownloadPrefs.pace.spent(n)
             done += n
             if (done - shown >= 256 * 1024) {
                 shown = done
@@ -267,6 +286,14 @@ object MediaDownload {
             }
         }
         if (total > 0 && done < total) throw IOException("the download ended early")
+    }
+
+    /** Waits for Wi-Fi, battery and a free place in the queue. False when cancelled meanwhile; true needs a turns.leave(). */
+    private fun turn(app: Context, t: Transfer): Boolean {
+        DownloadPrefs.hold(app) { t.cancelled }
+        val go = DownloadPrefs.turns.enter({ DownloadPrefs.atOnce(app) }, { t.cancelled }) { Transfers.progress(t, -1f, "Waiting for its turn", 0, 0) }
+        if (!go) Transfers.fail(t)
+        return go
     }
 
     /** What a file that could not be rewrapped really is, going by its first bytes. */
@@ -315,7 +342,8 @@ object MediaDownload {
         val keys = ConcurrentHashMap<String, ByteArray>()
         val folder = File(work, "pieces-" + out.name).apply { mkdirs() }
 
-        val workers = (1..minOf(WORKERS, pieces.size)).map {
+        val gaps = AtomicInteger()
+        val workers = (1..minOf(DownloadPrefs.parts(app), pieces.size)).map {
             Thread {
                 while (!t.cancelled && failure.get() == null) {
                     val i = next.getAndIncrement()
@@ -328,7 +356,13 @@ object MediaDownload {
                         p.done.incrementAndGet()
                         finished.add(i)
                     } catch (e: Exception) {
-                        failure.compareAndSet(null, e)
+                        // "Join with missing pieces": leave a gap, unless so much is missing that it is not the video any more.
+                        if (DownloadPrefs.joinMissing(app) && !t.cancelled && gaps.incrementAndGet() <= pieces.size / 10 + 1) {
+                            files.set(i, File(folder, "p$i").apply { writeBytes(ByteArray(0)) })
+                            finished.add(i)
+                        } else {
+                            failure.compareAndSet(null, e)
+                        }
                     }
                 }
             }.also { it.start() }
@@ -395,6 +429,7 @@ object MediaDownload {
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
+                            DownloadPrefs.pace.spent(n)
                             p.bytes.addAndGet(n.toLong())
                         }
                     }

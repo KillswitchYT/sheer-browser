@@ -126,13 +126,12 @@ object Media {
 
     /** The tab a request belongs to: the one showing that page, or failing that one on the same site. */
     private fun tabFor(b: Browser, page: String): BTab? {
-        if (page.isEmpty()) return b.current
-        val exact = b.tabs.firstOrNull { strip(it.url) == strip(page) }
-        if (exact != null) return exact
-        val site = MediaName.site(page)
         val cur = b.current
+        if (page.isEmpty()) return cur
+        // The tab on screen wins when it is on the same site: matching the address first let another tab of that site take the file.
+        val site = MediaName.site(page)
         if (cur != null && MediaName.site(cur.url) == site) return cur
-        return b.tabs.firstOrNull { MediaName.site(it.url) == site }
+        return b.tabs.firstOrNull { strip(it.url) == strip(page) } ?: b.tabs.firstOrNull { MediaName.site(it.url) == site }
     }
 
     /** Reads an HLS playlist or DASH manifest once, to see whether it offers qualities or is a single stream, and whether it can be saved at all. */

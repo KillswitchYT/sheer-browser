@@ -6,6 +6,12 @@ import com.killswitch.sheer.BitsHex
 import com.killswitch.sheer.AudioFormats
 import com.killswitch.sheer.Chunked
 import com.killswitch.sheer.Dash
+import com.killswitch.sheer.Pace
+import com.killswitch.sheer.Turns
+import com.killswitch.sheer.mayTry
+import com.killswitch.sheer.hopeless
+import com.killswitch.sheer.speedLabel
+import com.killswitch.sheer.sortFolder
 import com.killswitch.sheer.Direct
 import com.killswitch.sheer.JoinProblem
 import com.killswitch.sheer.Merger
@@ -581,6 +587,7 @@ fun main() {
     fastTests()
     dashTests()
     audioTests()
+    ruleTests()
 
     println("\n$total checks, ${total - bad} passed" + if (bad == 0) " - ALL PASSED" else ", $bad FAILED")
     if (bad != 0) exitProcess(1)
@@ -701,4 +708,39 @@ fun audioTests() {
         // One second at 192 kbps is 24 000 bytes, and every frame starts with eleven set bits.
         check("$channels channel MP3 (${b.size} bytes)", b.size in 23_000..28_000 && b[0] == 0xFF.toByte() && (b[1].toInt() and 0xE0) == 0xE0)
     }
+}
+
+fun ruleTests() {
+    var clock = 0L
+    var slept = 0L
+    val pace = Pace({ clock }, { slept += it })
+    pace.spent(1_000_000)
+    check("no limit, no waiting", slept == 0L)
+    pace.bytesPerSecond = 1000
+    pace.spent(500)
+    pace.spent(500)
+    check("1000 bytes at 1000 a second owe about 1.5 s of sleeping ($slept ms)", slept == 1500L)
+    var looked = 0
+    pace.bytesPerSecond = 0
+    pace.gate = { looked++ }
+    clock = 5_000_000_000L
+    pace.spent(1); pace.spent(1)
+    clock += 1_000_000_000L
+    pace.spent(1)
+    check("the gate is asked once a second", looked == 2)
+
+    var naps = 0
+    var turns: Turns? = null
+    turns = Turns { naps++; if (naps == 2) turns!!.leave() }
+    check("two at once", turns.enter({ 2 }, { false }) && turns.enter({ 2 }, { false }) && naps == 0)
+    var told = 0
+    check("the third waits until one leaves", turns.enter({ 2 }, { false }) { told++ } && naps == 2 && told == 1)
+    check("cancelled while waiting", !turns.enter({ 2 }, { naps > 3 }))
+    check("no limit", turns.enter({ 0 }, { false }))
+
+    check("retries", mayTry(true, 1, 0) && mayTry(true, 999, 0) && mayTry(true, 3, 3) && !mayTry(true, 4, 3) && !mayTry(false, 1, 0))
+    check("hopeless failures", hopeless("HTTP 404") && hopeless("this site does not let a file be fetched in parts") && !hopeless("HTTP 503") && !hopeless("timeout"))
+    check("speeds", speedLabel(500, false) == "500 B/s" && speedLabel(1_572_864, false) == "1.5 MB/s" && speedLabel(1_250_000, true) == "10.0 Mbit/s")
+    check("folders", sortFolder("video/mp4", "a.mp4") == "Video" && sortFolder("application/octet-stream", "a.APK") == "Apps" &&
+        sortFolder("application/x-rar", "g.part1.rar") == "Archives" && sortFolder("", "noext") == "Other")
 }

@@ -538,6 +538,11 @@ class Browser(private val app: Context) {
 
     /** Address bar: what was typed, turned into a page or a search. */
     fun go(input: String) {
+        val typed = input.trim()
+        if (typed.startsWith("magnet:?", ignoreCase = true) && Torrents.enabled(app)) {
+            Torrents.offer(this, app, typed, null)
+            return
+        }
         val t = current ?: return
         val url = UrlInput.resolve(input, Settings.engineObj(app)) ?: return
         val had = t.session != null
@@ -797,7 +802,11 @@ class Browser(private val app: Context) {
                 PageActions.contextMenu(this@Browser, t, element)
             }
             override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
-                Downloads.save(this@Browser, app, response, t.url, t.incognito)
+                if (Torrents.enabled(app) && Torrents.looksLikeTorrent(response.uri, response.headers)) {
+                    Torrents.offerStream(this@Browser, app) { response.body }
+                } else {
+                    Downloads.save(this@Browser, app, response, t.url, t.incognito)
+                }
             }
             override fun onCrash(session: GeckoSession) { stopped(t, "crashed", killed = false) }
             override fun onKill(session: GeckoSession) { stopped(t, "was killed", killed = true) }

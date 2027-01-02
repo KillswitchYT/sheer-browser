@@ -25,6 +25,7 @@ class Direct(
     /** The browser's cookies for one address, or null. Asked again for every redirect, so no host is sent another's. */
     private val cookies: (String) -> String?,
     private val allowed: () -> Boolean,
+    private val timeoutMs: Int = 60_000,
 ) {
     private val jar = ConcurrentHashMap<String, String>()
     @Volatile private var off = false
@@ -63,8 +64,8 @@ class Direct(
             val c = u.openConnection() as HttpURLConnection
             try {
                 c.instanceFollowRedirects = false
-                c.connectTimeout = 15_000
-                c.readTimeout = 30_000
+                c.connectTimeout = timeoutMs
+                c.readTimeout = timeoutMs
                 c.setRequestProperty("User-Agent", userAgent)
                 c.setRequestProperty("Accept", "*/*")
                 // Android asks for gzip on its own otherwise, and a range of a packed file is a range of something else.

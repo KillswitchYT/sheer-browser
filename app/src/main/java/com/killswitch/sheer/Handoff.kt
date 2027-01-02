@@ -41,6 +41,10 @@ object Handoff {
         val mode = Settings.linkApps(app)
         val site = UrlInput.host(tab.url).ifEmpty { "This page" }
         val deny = GeckoResult.fromValue(AllowOrDeny.DENY)
+        if (scheme == "magnet" && Torrents.enabled(app)) {
+            Torrents.offer(browser, app, uri, null)
+            return deny
+        }
 
         if (scheme == "http" || scheme == "https") {
             if (mode == 2 || !r.hasUserGesture || r.isRedirect) return null

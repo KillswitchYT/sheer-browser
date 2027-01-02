@@ -16,3 +16,7 @@
 -keep class net.freehaven.tor.control.** { *; }
 -dontwarn org.torproject.**
 -dontwarn net.freehaven.**
+
+# jlibtorrent: the native library looks these up by name.
+-keep class com.frostwire.jlibtorrent.** { *; }
+-dontwarn com.frostwire.jlibtorrent.**

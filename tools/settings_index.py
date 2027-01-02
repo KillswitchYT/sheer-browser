@@ -38,7 +38,7 @@ for name, title, psub in pages:
     rows.append((name, title, title, psub, WORDS.get(name, '')))
     body = block(fn_of.get(name, '')) + (block('AutofillGroups') if name == 'PASSWORDS' else '')
     found = []
-    for m in re.finditer(r'(ToggleRow|Choice|ClearRow|PlainAction|PrivacyPick)\(\s*' + STR + r'\s*,\s*(?:' + STR + r'|null)', body):
+    for m in re.finditer(r'(ToggleRow|Choice|ClearRow|PlainAction|PrivacyPick|PickRow|EditRow)\(\s*' + STR + r'\s*,\s*(?:' + STR + r'|null)', body):
         found.append((m.start(), m.group(2), m.group(3) or ''))
     for m in re.finditer(r'(LinkRow)\(\s*Ic\.\w+\s*,\s*' + STR, body):
         found.append((m.start(), m.group(2), ''))

@@ -1,0 +1,31 @@
+date: Sat Jan  2 16:15:50 UTC 2027
+== adb devices
+List of devices attached
+emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1
+
+== boot completed?
+1
+== android sdk / abi
+34
+x86_64
+== kvm
+crw-rw-rw- 1 root kvm 10, 232 Jan  2 16:15 /dev/kvm
+uid=1001(runner) gid=1001(runner) groups=1001(runner),4(adm),100(users),117(docker),999(systemd-journal)
+== memory and disk
+               total        used        free      shared  buff/cache   available
+Mem:           15983        5635        1540          49        9203       10348
+Swap:           3071           0        3071
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   68G   78G  47% /
+== smoke-all exit code 0
+List of devices attached
+emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1
+
+-rw-r--r-- 1 runner runner    103157 Jan  2 16:16 smoke-bottom-1.png
+-rw-r--r-- 1 runner runner    347747 Jan  2 16:17 smoke-bottom-2.png
+-rw-r--r-- 1 runner runner 105892800 Jan  2 16:14 smoke-bottom.apk
+-rw-r--r-- 1 runner runner       886 Jan  2 16:17 smoke-emu-info.txt
+-rw-r--r-- 1 runner runner    726555 Jan  2 16:17 smoke-logcat-bottom.txt
+-rw-r--r-- 1 runner runner       201 Jan  2 16:17 smoke-result-bottom.txt
+-rw-r--r-- 1 runner runner       421 Jan  2 16:17 smoke-script.log
+-rw-r--r-- 1 runner runner       406 Jan  2 16:17 smoke-test-bottom.log

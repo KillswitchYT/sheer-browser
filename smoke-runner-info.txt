@@ -1,0 +1,18 @@
+kvm:
+crw-rw-rw- 1 root kvm 10, 232 Jan  2 16:17 /dev/kvm
+
+adb server log:
+--- adb starting (pid 3180) ---
+01-02 16:15:21.174  3180  3180 I adb     : main.cpp:65 Android Debug Bridge version 1.0.41
+01-02 16:15:21.174  3180  3180 I adb     : main.cpp:65 Version 37.0.3-16887417
+01-02 16:15:21.174  3180  3180 I adb     : main.cpp:65 Installed as /usr/local/lib/android/sdk/platform-tools/adb
+01-02 16:15:21.174  3180  3180 I adb     : main.cpp:65 Running on Linux 7.0.0-1020-azure (x86_64)
+01-02 16:15:21.174  3180  3180 I adb     : main.cpp:65 
+01-02 16:17:09.046  3180  3189 I adb     : transport.cpp:1226 emulator-5554: connection terminated: read failed
+
+avd:
+total 16
+drwxr-xr-x 3 runner runner 4096 Jan  2 16:15 .
+drwxr-xr-x 3 runner runner 4096 Jan  2 16:15 ..
+drwxr-xr-x 4 runner runner 4096 Jan  2 16:17 test.avd
+-rw-r--r-- 1 runner runner   81 Jan  2 16:15 test.ini
